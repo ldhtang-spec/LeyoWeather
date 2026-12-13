@@ -163,7 +163,6 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     dp = getResources().getDisplayMetrics().density;
     db = Store.get(this);
     p = db.p;
-    Store.pool.execute(() -> Widgets.all(getApplicationContext()));
     getWindow().getDecorView().setSystemUiVisibility(1792);
     root = new FrameLayout(this);
     setContentView(root);
@@ -275,8 +274,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     SensorManager sm = getSystemService(SensorManager.class);
     sm.unregisterListener(this);
     if (scene != null) {
-      scene.running = foreground;
-      scene.invalidate();
+      scene.setRunning(foreground);
       if (foreground && scene.quality < 3 && p.getBoolean("tilt", false)) {
         Sensor s = sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR);
         if (s != null) sm.registerListener(this, s, SensorManager.SENSOR_DELAY_UI);
@@ -380,7 +378,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     heroView = null;
     barSummary = null;
     pullHint = null;
-    if (scene != null) scene.running = false;
+    if (scene != null) scene.setRunning(false);
     root.removeAllViews();
     scene = new Scene(this, f);
     scene.showWalker = name.equals("home");
@@ -1775,7 +1773,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     logo.setImageResource(R.drawable.crystal);
     body.addView(logo, M, px(88));
     text(body, "乐游天气", 28, WHITE).setGravity(Gravity.CENTER);
-    text(body, "Leyo Weather   ·   v2.0.2", 15, WHITE).setGravity(Gravity.CENTER);
+    text(body, "Leyo Weather   ·   v2.0.3", 15, WHITE).setGravity(Gravity.CENTER);
     gap(body, 24);
     Glass g = panel("开发者");
     text(g, "By:Dons", 22, WHITE);

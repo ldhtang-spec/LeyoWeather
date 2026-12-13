@@ -145,7 +145,14 @@ class Forecast {
 }
 
 class Store extends SQLiteOpenHelper {
-  static final ExecutorService pool = Executors.newFixedThreadPool(4);
+  static final ExecutorService pool = createPool();
+
+  private static ExecutorService createPool() {
+    ThreadPoolExecutor ex =
+        new ThreadPoolExecutor(1, 3, 30, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+    ex.allowCoreThreadTimeOut(true);
+    return ex;
+  }
   final SharedPreferences p;
   final WeatherProvider provider;
   static volatile Store instance;

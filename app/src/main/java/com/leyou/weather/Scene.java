@@ -7,9 +7,19 @@ import android.content.*;
 import android.graphics.*;
 import android.view.*;
 import java.time.*;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Random;
 
 class Scene extends View {
+  private static final Map<String, Bitmap> HILLS_CACHE =
+      new LinkedHashMap<String, Bitmap>(4, .75f, true) {
+        protected boolean removeEldestEntry(Map.Entry<String, Bitmap> eldest) {
+          return size() > 3;
+        }
+      };
+  private static Bitmap CLOUD_CACHE;
+
   final Walker walker;
   boolean showWalker;
   final Paint p = new Paint(3);
@@ -84,6 +94,9 @@ class Scene extends View {
   final Palette palette;
   int skyMiddle;
 
+  private Shader skyShader, sunShader, knollShader, vignetteShader;
+  private float skyShaderH, sunShaderW, sunShaderH, knollW, knollH, vignetteW, vignetteH;
+
   Shader skyGradient(float h) {
     return new LinearGradient(
         0,
@@ -93,6 +106,80 @@ class Scene extends View {
         new int[] {top, skyMiddle, horizon},
         new float[] {0, .58f, 1},
         Shader.TileMode.CLAMP);
+  }
+
+  private Shader cachedSky(float h) {
+    if (skyShader == null || skyShaderH != h) {
+      skyShader = skyGradient(h);
+      skyShaderH = h;
+    }
+    return skyShader;
+  }
+
+  private Shader cachedSun(float w, float h) {
+    if (sunShader == null || sunShaderW != w || sunShaderH != h) {
+      sunShader =
+          new RadialGradient(
+              w * sunX,
+              h * sunY,
+              w * .37f,
+              new int[] {0xffffffff, 0x99ffedb1, 0x33fff5cb, 0x00fff7cf},
+              new float[] {0, .14f, .47f, 1},
+              Shader.TileMode.CLAMP);
+      sunShaderW = w;
+      sunShaderH = h;
+    }
+    return sunShader;
+  }
+
+  private Shader cachedKnoll(float w, float h) {
+    if (knollShader == null || knollW != w || knollH != h) {
+      float kx = w * .79f, ky = h * .562f;
+      knollShader =
+          new RadialGradient(
+              kx,
+              ky + h * .025f,
+              w * .36f,
+              new int[] {
+                blend(water, horizon, snowing ? .35f : .14f),
+                blend(water, 0xff051018, .35f) & 0x00ffffff | 0xc8000000,
+                0x00000000
+              },
+              new float[] {0f, .52f, 1f},
+              Shader.TileMode.CLAMP);
+      knollW = w;
+      knollH = h;
+    }
+    return knollShader;
+  }
+
+  private Shader cachedVignette(float w, float h) {
+    if (vignetteShader == null || vignetteW != w || vignetteH != h) {
+      vignetteShader =
+          new LinearGradient(
+              0,
+              h * .34f,
+              w * .78f,
+              h * .26f,
+              (water & 0xffffff) | 0x88000000,
+              water & 0xffffff,
+              Shader.TileMode.CLAMP);
+      vignetteW = w;
+      vignetteH = h;
+    }
+    return vignetteShader;
+  }
+
+  void setRunning(boolean on) {
+    if (running == on) return;
+    running = on;
+    if (walker != null) walker.setRunning(on);
+    if (on) invalidate();
+  }
+
+  protected void onDetachedFromWindow() {
+    super.onDetachedFromWindow();
+    setRunning(false);
   }
 
   private ColorFilter mountainTint;
@@ -156,6 +243,9 @@ class Scene extends View {
                     Color.blue(palette.nightSky())),
                 PorterDuff.Mode.SRC_ATOP)
             : null;
+    skyShader = null;
+    sunShader = null;
+    knollShader = null;
     frost = null;
     invalidate();
   }
@@ -196,14 +286,38 @@ class Scene extends View {
     dayEdge = blend(palette.haze(), storm ? 0xff687781 : 0xffb7c5ce, cover);
     horizon = dayEdge;
     water = palette.depth();
-    hills = Bitmap.createBitmap(720, 820, Bitmap.Config.ARGB_8888);
+    boolean autumn = now.getMonthValue() >= 9 && now.getMonthValue() <= 10;
+    boolean winterCap = ice || snowing || now.getMonthValue() == 12;
+    boolean frostTrees = ice || snowing;
+    String hillsKey =
+        theme + ":" + dayEdge + ":" + water + ":" + winterCap + ":" + frostTrees + ":" + autumn;
+    Bitmap cachedHills = HILLS_CACHE.get(hillsKey);
+    if (cachedHills == null) {
+      cachedHills = buildHills(palette, dayEdge, water, winterCap, frostTrees, autumn);
+      HILLS_CACHE.put(hillsKey, cachedHills);
+    }
+    hills = cachedHills;
+    if (CLOUD_CACHE == null) CLOUD_CACHE = buildCloud();
+    cloud = CLOUD_CACHE;
+    updateLight();
+  }
+
+  private static Bitmap buildHills(
+      Palette palette,
+      int horizon,
+      int water,
+      boolean winterCap,
+      boolean frostTrees,
+      boolean autumn) {
+    Bitmap hills = Bitmap.createBitmap(720, 820, Bitmap.Config.ARGB_8888);
     Canvas c = new Canvas(hills);
+    Paint p = new Paint(3);
+    Random random = new Random(73);
     p.setShader(
         new LinearGradient(
             0, 206, 0, 780, blend(horizon, palette.lake(), .78f), water, Shader.TileMode.CLAMP));
     c.drawRect(0, 206, 720, 820, p);
     p.setShader(null);
-    boolean autumn = now.getMonthValue() >= 9 && now.getMonthValue() <= 10;
     for (int layer = 0; layer < 5; layer++) {
       int base = blend(horizon, water, .32f + layer * .155f);
       float[] ridge = new float[721];
@@ -231,9 +345,7 @@ class Scene extends View {
           c.drawLine(x, y, x + 17, y + (b - y) * .5f, p);
         }
         if (layer < 2) {
-          float cap =
-              max(0, (ice || snowing || now.getMonthValue() == 12 ? 142 : 86) - y)
-                  * (.25f + random.nextFloat() * .65f);
+          float cap = max(0, (winterCap ? 142 : 86) - y) * (.25f + random.nextFloat() * .65f);
           p.setColor(blend(horizon, 0xffffffff, .48f));
           c.drawLine(x, y, x + cap * .5f, y + cap, p);
         }
@@ -244,7 +356,7 @@ class Scene extends View {
             float w = z * random.nextFloat() * .24f;
             c.drawLine(x - w, y - ht + z, x + w, y - ht + z, p);
           }
-          if (ice || snowing) {
+          if (frostTrees) {
             p.setColor(horizon);
             c.drawLine(x - 2, y - ht + 7, x, y - ht, p);
           }
@@ -260,8 +372,14 @@ class Scene extends View {
       p.setAlpha((int) (random.nextFloat() * 42 * max(0, 1 - (y - 243) / 577)));
       c.drawLine(x, y, x + random.nextFloat() * 32, y, p);
     }
-    cloud = Bitmap.createBitmap(480, 240, Bitmap.Config.ARGB_8888);
-    c = new Canvas(cloud);
+    return hills;
+  }
+
+  private static Bitmap buildCloud() {
+    Bitmap cloud = Bitmap.createBitmap(480, 240, Bitmap.Config.ARGB_8888);
+    Canvas c = new Canvas(cloud);
+    Paint p = new Paint(3);
+    Random random = new Random(137);
     for (int i = 0; i < 145; i++) {
       float x = random.nextFloat() * 480,
           y = 130 + 40 * (float) sin(x * .019) + random.nextFloat() * 35,
@@ -290,7 +408,7 @@ class Scene extends View {
         pixels[i] = (pixels[i] & 0xffffff) | ((int) (Color.alpha(pixels[i]) * edge * grain) << 24);
       }
     cloud.setPixels(pixels, 0, 480, 0, 0, 480, 240);
-    updateLight();
+    return cloud;
   }
 
   final RectF rect = new RectF();
@@ -301,7 +419,7 @@ class Scene extends View {
     c.save();
     c.translate(0, -shift);
     p.setAlpha(255);
-    p.setShader(skyGradient(h));
+    p.setShader(cachedSky(h));
     c.drawRect(0, 0, w, h, p);
     p.setShader(null);
     if (night && clear) {
@@ -324,14 +442,7 @@ class Scene extends View {
       }
     } else if (!night && clear) {
       float x = w * sunX, y = h * sunY;
-      p.setShader(
-          new RadialGradient(
-              x,
-              y,
-              w * .37f,
-              new int[] {0xffffffff, 0x99ffedb1, 0x33fff5cb, 0x00fff7cf},
-              new float[] {0, .14f, .47f, 1},
-              Shader.TileMode.CLAMP));
+      p.setShader(cachedSun(w, h));
       c.drawCircle(x, y, w * .37f, p);
       p.setShader(null);
       p.setColor(blend(0xfffff8d9, 0xffffb064, warmth));
@@ -366,18 +477,7 @@ class Scene extends View {
       // Soft atmospheric foreground shoreline knoll grounding the traveller in the landscape
       float kx = w * .79f, ky = h * .562f;
       p.setStyle(Paint.Style.FILL);
-      p.setShader(
-          new RadialGradient(
-              kx,
-              ky + h * .025f,
-              w * .36f,
-              new int[] {
-                blend(water, horizon, snowing ? .35f : .14f),
-                blend(water, 0xff051018, .35f) & 0x00ffffff | 0xc8000000,
-                0x00000000
-              },
-              new float[] {0f, .52f, 1f},
-              Shader.TileMode.CLAMP));
+      p.setShader(cachedKnoll(w, h));
       c.save();
       c.scale(1f, .24f, kx, ky);
       c.drawCircle(kx, ky, w * .36f, p);
@@ -430,15 +530,7 @@ class Scene extends View {
       }
     }
     p.setAlpha(255);
-    p.setShader(
-        new LinearGradient(
-            0,
-            h * .34f,
-            w * .78f,
-            h * .26f,
-            (water & 0xffffff) | 0x88000000,
-            water & 0xffffff,
-            Shader.TileMode.CLAMP));
+    p.setShader(cachedVignette(w, h));
     c.drawRect(0, 0, w, h * 1.1f, p);
     p.setShader(null);
     c.restore();
@@ -460,7 +552,7 @@ class Scene extends View {
             Math.max(w, h) / 320f,
             getResources().getDisplayMetrics().density * Math.max(2, blur * .65f));
     int x = Math.max(2, Math.round(w / step)), y = Math.max(2, Math.round(h / step));
-    Bitmap layer = Bitmap.createBitmap(x, y, Bitmap.Config.ARGB_8888);
+    Bitmap layer = Bitmap.createBitmap(x, y, Bitmap.Config.RGB_565);
     Canvas c = new Canvas(layer);
     Paint tint = new Paint(Paint.FILTER_BITMAP_FLAG);
     tint.setShader(skyGradient(y));

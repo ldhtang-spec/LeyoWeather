@@ -13,6 +13,8 @@ import java.util.Random;
  */
 final class WindowWeather extends View {
   private static final int TRAIL = 14;
+  private static Bitmap cachedCrystal, cachedSoft, cachedDrop, cachedBead;
+  private static int cachedSkyTint = Integer.MIN_VALUE;
   final Scene scene;
   final Random random = new Random();
   final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -91,10 +93,17 @@ final class WindowWeather extends View {
     if (scene.quality >= 2) count /= 2;
     particles = new Particle[count];
     for (int i = 0; i < count; i++) particles[i] = new Particle();
-    drop = makeDrop(scene.horizon);
-    bead = makeBead(scene.horizon);
-    crystal = makeIce();
-    soft = makeBlur();
+    if (cachedSkyTint != scene.horizon || cachedDrop == null || cachedBead == null) {
+      cachedSkyTint = scene.horizon;
+      cachedDrop = makeDrop(scene.horizon);
+      cachedBead = makeBead(scene.horizon);
+    }
+    if (cachedCrystal == null) cachedCrystal = makeIce();
+    if (cachedSoft == null) cachedSoft = makeBlur();
+    drop = cachedDrop;
+    bead = cachedBead;
+    crystal = cachedCrystal;
+    soft = cachedSoft;
     setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
   }
 

@@ -10,18 +10,15 @@ import android.os.Build;
 import android.view.View;
 
 /**
- * Plays 10 native transparent Animated WebP video animations (Spring/Summer/Autumn/Winter/Rain x
- * Male/Female) via Android's hardware-friendly ImageDecoder / AnimatedImageDrawable (API 28+, ~405
- * KB single-frame RAM), with graceful static portrait fallback for API 26-27 and static quality.
+ * Plays 10 native transparent Animated WebP entrance animations (Spring/Summer/Autumn/Winter/Rain x
+ * Male/Female) via Android ImageDecoder / AnimatedImageDrawable (API 28+, ~405 KB single-frame
+ * RAM). Plays once and rests cleanly on the final frame with zero per-frame allocations and full
+ * pause/resume lifecycle support.
  */
 final class Walker {
   private static final String[][] ANIM_ASSETS = {
     {"anim_m_0.webp", "anim_m_1.webp", "anim_m_2.webp", "anim_m_3.webp", "anim_m_rain.webp"},
     {"anim_f_0.webp", "anim_f_1.webp", "anim_f_2.webp", "anim_f_3.webp", "anim_f_rain.webp"}
-  };
-  private static final String[][] IDLE_ASSETS = {
-    {"idle_m_0.webp", "idle_m_1.webp", "idle_m_2.webp", "idle_m_3.webp", "idle_m_rain.webp"},
-    {"idle_f_0.webp", "idle_f_1.webp", "idle_f_2.webp", "idle_f_3.webp", "idle_f_rain.webp"}
   };
   private static final int[][] STATIC_SPRITES = {
     {
@@ -66,10 +63,11 @@ final class Walker {
   final double feels;
   private final Context appCtx;
   private final int staticRes;
-  private final View hostView;
-  private final String idleAsset;
-  private Drawable anim;
-  private boolean started, inIdle;
+  private final Drawable anim;
+  private boolean started, finished;
+  private int lastSkyColor = Integer.MIN_VALUE;
+  private LightingColorFilter lightFilter;
+  private final RectF fallbackRect = new RectF();
   private final Shader shadow =
       new RadialGradient(0, 0, 1, 0x62041220, 0x00041220, Shader.TileMode.CLAMP);
 
@@ -88,6 +86,7 @@ final class Walker {
 
   Walker(View host, Forecast f, int gender, int look) {
     Context ctx = host.getContext();
+    appCtx = ctx.getApplicationContext();
     female = gender == 1;
     int g = female ? 1 : 0;
     double t = f.n("apparent_temperature");
@@ -99,11 +98,8 @@ final class Walker {
     windy = wind >= 25;
     umbrella = (f.code >= 51 || f.n("precipitation") > 0) && !snow(f.code) && f.code < 95;
     slot = umbrella ? 4 : season;
-
-    appCtx = ctx.getApplicationContext();
-    hostView = host;
     staticRes = STATIC_SPRITES[g][slot];
-    idleAsset = "anim/" + IDLE_ASSETS[g][slot];
+
     Drawable decoded = null;
     if (Build.VERSION.SDK_INT >= 28) {
       try {
@@ -117,7 +113,7 @@ final class Walker {
               new Animatable2.AnimationCallback() {
                 @Override
                 public void onAnimationEnd(Drawable d) {
-                  switchToIdleLoop();
+                  finished = true;
                 }
               });
         }
@@ -144,41 +140,46 @@ final class Walker {
     outfit = advice;
   }
 
-  private void switchToIdleLoop() {
-    if (inIdle || Build.VERSION.SDK_INT < 28) return;
-    inIdle = true;
-    try {
-      Drawable next =
-          ImageDecoder.decodeDrawable(ImageDecoder.createSource(appCtx.getAssets(), idleAsset));
-      if (next instanceof AnimatedImageDrawable aid) {
-        aid.setRepeatCount(AnimatedImageDrawable.REPEAT_INFINITE);
-        aid.setCallback(hostView);
-        anim = aid;
+  void setRunning(boolean running) {
+    if (Build.VERSION.SDK_INT >= 28 && anim instanceof AnimatedImageDrawable aid) {
+      if (!running) {
+        if (aid.isRunning()) aid.stop();
+      } else if (started && !finished && !aid.isRunning()) {
         aid.start();
-        hostView.invalidate();
       }
-    } catch (Exception ignored) {
     }
   }
 
-  void draw(Canvas c, float w, float h, float speed, boolean still, int skyColor, int groundColor) {
-    float skyLum =
-        (.299f * Color.red(skyColor) + .587f * Color.green(skyColor) + .114f * Color.blue(skyColor))
-            / 255f;
-    float mul = .78f + .22f * max(0f, min(1f, skyLum * 1.4f));
-    int mr = Math.round(255 * mul);
-    int mg = Math.round(255 * mul);
-    int mb = Math.round(255 * min(1f, mul + (1f - skyLum) * .05f));
-    int tintAdd =
-        Color.rgb(
-            Color.red(skyColor) / 20, Color.green(skyColor) / 20, Color.blue(skyColor) / 18);
-    LightingColorFilter lightFilter = new LightingColorFilter(Color.rgb(mr, mg, mb), tintAdd);
+  private LightingColorFilter filterFor(int skyColor) {
+    if (skyColor != lastSkyColor || lightFilter == null) {
+      lastSkyColor = skyColor;
+      float skyLum =
+          (.299f * Color.red(skyColor)
+                  + .587f * Color.green(skyColor)
+                  + .114f * Color.blue(skyColor))
+              / 255f;
+      float mul = .78f + .22f * max(0f, min(1f, skyLum * 1.4f));
+      int mr = Math.round(255 * mul);
+      int mg = Math.round(255 * mul);
+      int mb = Math.round(255 * min(1f, mul + (1f - skyLum) * .05f));
+      int tintAdd =
+          Color.rgb(
+              Color.red(skyColor) / 20, Color.green(skyColor) / 20, Color.blue(skyColor) / 18);
+      lightFilter = new LightingColorFilter(Color.rgb(mr, mg, mb), tintAdd);
+    }
+    return lightFilter;
+  }
 
+  void draw(Canvas c, float w, float h, float speed, boolean still, int skyColor, int groundColor) {
+    LightingColorFilter filter = filterFor(skyColor);
     float cx = w * .78f;
     float footY = h * .566f;
 
     if (anim != null && !still && speed > 0) {
-      if (Build.VERSION.SDK_INT >= 28 && anim instanceof AnimatedImageDrawable aid && !started) {
+      if (Build.VERSION.SDK_INT >= 28
+          && anim instanceof AnimatedImageDrawable aid
+          && !started
+          && !finished) {
         started = true;
         aid.start();
       }
@@ -188,7 +189,6 @@ final class Walker {
       float left = cx - targetW * .5f;
       float top = footY - targetH * .96f;
 
-      // Subtle grounded shadow
       c.save();
       c.translate(cx, footY);
       c.scale(targetW * .26f, targetH * .022f);
@@ -203,21 +203,21 @@ final class Walker {
       c.translate(left, top);
       c.scale(targetW / iw, targetH / ih);
       anim.setBounds(0, 0, iw, ih);
-      anim.setColorFilter(lightFilter);
+      anim.setColorFilter(filter);
       anim.draw(c);
       anim.setColorFilter(null);
       c.restore();
       return;
     }
 
-    // Fallback for API 26-27 or static quality mode
     Bitmap bmp = loadStatic(appCtx, staticRes);
     if (bmp == null || bmp.isRecycled()) return;
     float targetH = umbrella ? min(w * .52f, h * .245f) * 1.16f : min(w * .52f, h * .245f);
     float targetW = targetH * bmp.getWidth() / (float) bmp.getHeight();
-    p.setColorFilter(lightFilter);
+    fallbackRect.set(cx - targetW * .5f, footY - targetH, cx + targetW * .5f, footY);
+    p.setColorFilter(filter);
     p.setAlpha(255);
-    c.drawBitmap(bmp, null, new RectF(cx - targetW * .5f, footY - targetH, cx + targetW * .5f, footY), p);
+    c.drawBitmap(bmp, null, fallbackRect, p);
     p.setColorFilter(null);
   }
 }
