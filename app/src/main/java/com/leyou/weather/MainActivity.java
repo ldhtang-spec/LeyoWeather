@@ -282,6 +282,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     root.addView(scroll, M, M);
     bar = new LinearLayout(this);
     bar.setGravity(Gravity.CENTER_VERTICAL);
+    bar.setBaselineAligned(false);
     if (scene.showWalker
         && f != null
         && (scene.rain || scene.snowing)
@@ -293,8 +294,19 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     insets();
     boolean main = name.equals("home");
     if (name.equals("intro")) bar.setVisibility(View.GONE);
-    else if (!main) action(bar, "‹", this::back).setTextSize(32);
-    else action(bar, "☰", this::cities).setContentDescription("城市管理");
+    else if (!main) {
+      ImageButton backButton = new ImageButton(this);
+      backButton.setImageResource(R.drawable.back);
+      backButton.setScaleType(ImageView.ScaleType.CENTER);
+      backButton.setPadding(0, 0, 0, 0);
+      backButton.setBackground(
+          new RippleDrawable(android.content.res.ColorStateList.valueOf(0x44ffffff), null, null));
+      backButton.setContentDescription("返回");
+      backButton.setOnClickListener(v -> back());
+      LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(px(48), px(48));
+      params.setMarginStart(-px(8));
+      bar.addView(backButton, params);
+    } else action(bar, "☰", this::cities).setContentDescription("城市管理");
     headline = text(bar, title, 17, WHITE);
     weight(headline);
     headline.setSingleLine();
@@ -870,27 +882,43 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     g.addView(list, M, W);
     JSONArray arr = db.cities();
     if (arr.length() == 0) return;
-    g = panel("我的收藏    /    点击切换");
+    g = panel("我的收藏  ·  点击切换，长按城市名拖动排序");
+    LinearLayout favorites = new LinearLayout(this);
+    favorites.setOrientation(LinearLayout.VERTICAL);
+    g.addView(favorites, M, W);
+    enableSorting(
+        favorites,
+        (from, to) -> {
+          List<JSONObject> saved = new ArrayList<>();
+          for (int n = 0; n < arr.length(); n++) saved.add(arr.optJSONObject(n));
+          saved.add(to, saved.remove(from.intValue()));
+          p.edit().putString("cities", new JSONArray(saved).toString()).apply();
+          int y = scroll.getScrollY();
+          cities();
+          ScrollView current = scroll;
+          current.post(() -> current.scrollTo(0, y));
+        });
     for (int i = 0; i < arr.length(); i++) {
       int j = i;
       JSONObject x = arr.optJSONObject(i);
       String id = x.optString("id");
-      LinearLayout l = row(g);
-      weight(
-          action(l, (id.equals(db.active()) ? "●  " : "") + x.optString("title"), () -> choose(x)));
-      if (i > 0)
-        action(
-            l,
-            "↑",
-            () -> {
-              try {
-                arr.put(j, arr.get(j - 1));
-                arr.put(j - 1, x);
-                p.edit().putString("cities", arr.toString()).apply();
-                cities();
-              } catch (Exception ignored) {
-              }
-            });
+      LinearLayout group = new LinearLayout(this);
+      group.setOrientation(LinearLayout.VERTICAL);
+      favorites.addView(group, M, W);
+      LinearLayout l = row(group);
+      TextView name = action(l, x.optString("title"), () -> choose(x));
+      name.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+      name.setTextColor(id.equals(db.active()) ? ACCENT : WHITE);
+      if (id.equals(db.active())) {
+        GradientDrawable marker = new GradientDrawable();
+        marker.setShape(GradientDrawable.OVAL);
+        marker.setColor(ACCENT);
+        marker.setSize(px(7), px(7));
+        name.setCompoundDrawablesRelativeWithIntrinsicBounds(marker, null, null, null);
+        name.setCompoundDrawablePadding(px(9));
+      } else name.setPaddingRelative(px(25), px(6), px(9), px(6));
+      weight(name);
+      if (arr.length() > 1) dragHandle(name, group);
       action(
           l,
           "移除",
@@ -918,13 +946,14 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
                   .show());
       if (id.equals("gps"))
         text(
-            g,
-            x.optString("detail")
-                + "  ·  定位于 "
-                + new java.text.SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
-                    .format(new Date(x.optLong("stamp"))),
-            12,
-            SOFT);
+                group,
+                x.optString("detail")
+                    + "  ·  定位于 "
+                    + new java.text.SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
+                        .format(new Date(x.optLong("stamp"))),
+                12,
+                SOFT)
+            .setPaddingRelative(px(25), 0, 0, px(8));
     }
   }
 
@@ -1212,43 +1241,69 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     slider(g, "模糊强度", "blur", 12, 35, null);
   }
 
+  void dragHandle(View handle, View item) {
+    handle.setOnLongClickListener(
+        v ->
+            v.startDragAndDrop(
+                ClipData.newPlainText("排序", ""), new View.DragShadowBuilder(v), item, 0));
+  }
+
+  void enableSorting(LinearLayout g, java.util.function.BiConsumer<Integer, Integer> moved) {
+    g.setOnDragListener(
+        (panel, e) -> {
+          if (!(e.getLocalState() instanceof View source) || source.getParent() != g) return false;
+          int from = g.indexOfChild(source);
+          int event = e.getAction();
+          if (event == DragEvent.ACTION_DRAG_STARTED) return true;
+          int target = 0;
+          float nearest = Float.MAX_VALUE;
+          for (int i = 0; i < g.getChildCount(); i++) {
+            View item = g.getChildAt(i);
+            item.setBackgroundColor(Color.TRANSPARENT);
+            float distance = Math.abs(e.getY() - (item.getTop() + item.getBottom()) * .5f);
+            if (distance < nearest) {
+              nearest = distance;
+              target = i;
+            }
+          }
+          if (event == DragEvent.ACTION_DRAG_LOCATION) {
+            g.getChildAt(target).setBackgroundColor(0x3087dfff);
+            int[] pos = new int[2];
+            g.getLocationOnScreen(pos);
+            float screenY = pos[1] + e.getY();
+            if (screenY < bar.getBottom() + px(48)) scroll.scrollBy(0, -px(8));
+            if (screenY > root.getHeight() - bottom - px(48)) scroll.scrollBy(0, px(8));
+          } else if (event == DragEvent.ACTION_DROP && from != target) {
+            int to = target;
+            g.post(
+                () -> {
+                  if (g.isAttachedToWindow()) moved.accept(from, to);
+                });
+          }
+          return true;
+        });
+  }
+
   void modules() {
     base("sub", "首页模块");
     String[] order = order();
     Glass g = panel("开启即隐藏，长按模块名拖动排序");
-    int first = g.getChildCount();
-    g.setOnDragListener((panel, e) -> {
-      if (!(e.getLocalState() instanceof Integer from)) return false;
-      int event = e.getAction();
-      if (event == DragEvent.ACTION_DRAG_STARTED) return true;
-      int target = 0;
-      float nearest = Float.MAX_VALUE;
-      for (int i = 0; i < order.length; i++) {
-        View item = g.getChildAt(first + i);
-        item.setBackgroundColor(Color.TRANSPARENT);
-        float distance = Math.abs(e.getY() - (item.getTop() + item.getBottom()) * .5f);
-        if (distance < nearest) {
-          nearest = distance;
-          target = i;
-        }
-      }
-      if (event == DragEvent.ACTION_DRAG_LOCATION) {
-        g.getChildAt(first + target).setBackgroundColor(0x3087dfff);
-      } else if (event == DragEvent.ACTION_DROP && from != target) {
-        List<String> reordered = new ArrayList<>(Arrays.asList(order));
-        reordered.add(target, reordered.remove(from.intValue()));
-        p.edit().putString("order", String.join(",", reordered)).apply();
-        g.post(() -> { if (g.isAttachedToWindow()) modules(); });
-      }
-      return true;
-    });
+    LinearLayout list = new LinearLayout(this);
+    list.setOrientation(LinearLayout.VERTICAL);
+    g.addView(list, M, W);
+    enableSorting(
+        list,
+        (from, to) -> {
+          List<String> reordered = new ArrayList<>(Arrays.asList(order));
+          reordered.add(to, reordered.remove(from.intValue()));
+          p.edit().putString("order", String.join(",", reordered)).apply();
+          modules();
+        });
     for (int i = 0; i < order.length; i++) {
-      int j = i;
       String k = order[i];
-      LinearLayout l = row(g);
+      LinearLayout l = row(list);
       toggle(l, "隐藏" + modules[Integer.parseInt(k)], "hide" + k, null);
-      l.getChildAt(0).setOnLongClickListener(v ->
-          v.startDragAndDrop(ClipData.newPlainText("模块", k), new View.DragShadowBuilder(v), j, 0));
+      dragHandle(l.getChildAt(0), l);
     }
   }
 
