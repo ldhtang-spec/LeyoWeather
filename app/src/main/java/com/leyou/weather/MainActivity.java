@@ -184,7 +184,8 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
       home();
       if (db.active().equals("gps")
           && granted()
-          && System.currentTimeMillis() - db.city("gps").optLong("stamp") > 1800000) locate();
+          && (!db.city("gps").has("detail")
+              || System.currentTimeMillis() - db.city("gps").optLong("stamp") > 1800000)) locate();
       else if (f == null || p.getInt("interval", 30) > 0) refresh(false);
     }
   }
@@ -343,9 +344,14 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
           && sx > root.getWidth() * .65f
           && sy > root.getHeight() * .405f
           && sy < root.getHeight() * .578f) {
-        new AlertDialog.Builder(this)
+        new GlassPrompt()
             .setTitle("今日穿搭  ·  体感 " + temp(f.n("apparent_temperature")))
-            .setMessage(scene.walker.outfit + "。\n\n根据当前体感温度、天气和风速推算，仅供参考。")
+            .setMessage(
+                "人物穿搭  ·  "
+                    + scene.walker.styleName
+                    + "\n\n建议穿着"
+                    + scene.walker.outfit
+                    + "。\n根据当前体感温度、天气和风速推算，仅供参考。")
             .setPositiveButton("知道了", null)
             .show();
         return true;
@@ -393,6 +399,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     f = db.cached(db.active());
     JSONObject city = db.city(db.active());
     String title = city.optString("title");
+    if (db.active().equals("gps") && title.equals(city.optString("pair"))) title = "当前位置";
     base("home", (db.active().equals("gps") ? "⌖  " : "") + title);
     if (f == null) {
       gap(body, 112);
@@ -411,6 +418,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
         max(
             px(286),
             (int) (getResources().getDisplayMetrics().heightPixels * .595f) - top - px(71)));
+    if (!city.optString("detail").isEmpty()) text(hero, city.optString("detail"), 14, ACCENT);
     text(hero, sky(f.code) + "   ·   体感 " + temp(f.n("apparent_temperature")), 18, WHITE);
     TextView big = text(hero, temp(f.n("temperature_2m")), 106, WHITE);
     big.setTypeface(Typeface.create("sans-serif-thin", 0));
@@ -432,15 +440,14 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
             (f.stale() ? "已过期 · " : "")
                 + f.time.toLocalDate().toString().substring(5)
                 + "  "
-                + clock(f.time.toLocalTime())
-                + "  ·  模型估算",
+                + clock(f.time.toLocalTime()),
             13,
             WHITE);
     if (!message.isEmpty()) text(hero, message, 13, WHITE);
     if (p.getBoolean("lunar", false)) text(hero, Widgets.lunar(), 14, WHITE);
     for (String k : order()) if (!p.getBoolean("hide" + k, false)) module(Integer.parseInt(k));
     text(body, "Open-Meteo  ·  Best Match    /    当地时间 " + f.zone, 12, SOFT);
-    link(body, "数据来源与授权", this::about);
+    link(body, "数据来源与授权", () -> sources(false));
   }
 
   String[] order() {
@@ -500,9 +507,14 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
         text(g, "暂未取得空气数据", 15, WHITE);
         return;
       }
-      text(g, air.optString("us_aqi") + "   US AQI", 28, WHITE);
-      text(g, "CAMS · " + air.optString("time").replace('T', ' ') + "  /  μg/m³", 12, SOFT);
-      String[] names = {"PM2.5", "PM10", "臭氧", "二氧化氮", "二氧化硫", "一氧化碳"};
+      int index = air.optInt("us_aqi", -1);
+      LinearLayout summary = row(g);
+      text(summary, index < 0 ? "—" : String.valueOf(index), 32, WHITE);
+      text(summary, "   " + airGrade(index), 19, WHITE);
+      text(g, "空气质量指数（美国标准）", 14, ACCENT);
+      text(g, "数据时间  " + air.optString("time").replace('T', ' '), 13, SOFT);
+      text(g, "污染物浓度（微克/立方米）", 12, SOFT);
+      String[] names = {"细颗粒物（PM2.5）", "可吸入颗粒物（PM10）", "臭氧", "二氧化氮", "二氧化硫", "一氧化碳"};
       int j = 0;
       for (String key :
           "pm2_5 pm10 ozone nitrogen_dioxide sulphur_dioxide carbon_monoxide".split(" "))
@@ -562,23 +574,135 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     text(l, b, 15, WHITE);
   }
 
+  // A single host for the app's choices, confirmations and custom details.
+  final class GlassPrompt {
+    final Dialog dialog = new Dialog(MainActivity.this);
+    final Glass sheet = new Glass(scene);
+    int selected = -1;
+    String positive, negative;
+    DialogInterface.OnClickListener accept, cancel;
+
+    GlassPrompt() {
+      dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+      Window window = dialog.getWindow();
+      window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+      window.setDimAmount(.26f);
+      window.setElevation(0);
+      sheet.backdrop = root;
+      sheet.setPadding(px(23), px(18), px(23), px(10));
+      ScrollView holder = new ScrollView(MainActivity.this);
+      holder.setVerticalScrollBarEnabled(false);
+      holder.addView(sheet, M, W);
+      dialog.setContentView(holder);
+      dialog.setCanceledOnTouchOutside(true);
+    }
+
+    GlassPrompt setTitle(String label) {
+      TextView title = text(sheet, label, 20, WHITE);
+      title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+      title.setPadding(0, px(3), 0, px(13));
+      dialog.setTitle(label);
+      return this;
+    }
+
+    GlassPrompt selected(int value) {
+      selected = value;
+      return this;
+    }
+
+    GlassPrompt setMessage(String content) {
+      TextView message = text(sheet, content, 16, SOFT);
+      message.setLineSpacing(px(3), 1);
+      gap(sheet, 12);
+      return this;
+    }
+
+    GlassPrompt setPositiveButton(String label, DialogInterface.OnClickListener click) {
+      positive = label;
+      accept = click;
+      return this;
+    }
+
+    GlassPrompt setNegativeButton(String label, DialogInterface.OnClickListener click) {
+      negative = label;
+      cancel = click;
+      return this;
+    }
+
+    void line() {
+      View separator = new View(MainActivity.this);
+      separator.setBackgroundColor(0x38ffffff);
+      sheet.addView(separator, M, 1);
+    }
+
+    void chooseItem(DialogInterface.OnClickListener click, int index) {
+      dialog.dismiss();
+      if (click != null) click.onClick(dialog, index);
+    }
+
+    GlassPrompt setItems(String[] options, DialogInterface.OnClickListener click) {
+      for (int i = 0; i < options.length; i++) {
+        int index = i;
+        line();
+        LinearLayout option = row(sheet);
+        option.setMinimumHeight(px(51));
+        TextView label = text(option, options[i], 16, i == selected ? ACCENT : WHITE);
+        weight(label);
+        if (i == selected) text(option, "✓", 19, ACCENT);
+        option.setSelected(i == selected);
+        option.setBackground(
+            new RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x44ffffff),
+                null,
+                new ColorDrawable(WHITE)));
+        option.setOnClickListener(v -> chooseItem(click, index));
+      }
+      negative = "取消";
+      return this;
+    }
+
+    void show() {
+      if (positive != null || negative != null) {
+        line();
+        LinearLayout buttons = row(sheet);
+        if (negative != null)
+          weight(
+              action(buttons, negative, () -> chooseItem(cancel, DialogInterface.BUTTON_NEGATIVE)));
+        if (positive != null) {
+          TextView button =
+              action(buttons, positive, () -> chooseItem(accept, DialogInterface.BUTTON_POSITIVE));
+          weight(button);
+          button.setTextColor(negative == null ? ACCENT : 0xffffc8b4);
+        }
+      }
+      dialog.show();
+      dialog.getWindow().setLayout(min(px(380), root.getWidth() - px(40)), W);
+    }
+  }
+
   void hourInfo(int j) {
     int i = f.start + j;
-    new AlertDialog.Builder(this)
-        .setTitle(at(f.h, "time", i).replace('T', ' '))
-        .setMessage(
-            sky((int) f.hour("weather_code", i))
-                + "   "
-                + temp(f.hour("temperature_2m", i))
-                + "\n风速  "
-                + wind(f.hour("wind_speed_10m", i))
-                + "\n降水概率  "
-                + num(f.hour("precipitation_probability", i))
-                + "%\n降水量  "
-                + at(f.h, "precipitation", i)
-                + " mm")
-        .setPositiveButton("知道了", null)
-        .show();
+    GlassPrompt prompt = new GlassPrompt();
+    Glass sheet = prompt.sheet;
+    LocalDateTime when = LocalDateTime.parse(at(f.h, "time", i));
+    text(
+        sheet,
+        when.format(DateTimeFormatter.ofPattern("M月d日 E", Locale.CHINA))
+            + "   "
+            + clock(when.toLocalTime()),
+        16,
+        SOFT);
+    text(
+        sheet,
+        sky((int) f.hour("weather_code", i)) + "   " + temp(f.hour("temperature_2m", i)),
+        28,
+        WHITE);
+    gap(sheet, 9);
+    metric(sheet, "风速", wind(f.hour("wind_speed_10m", i)));
+    metric(sheet, "降水概率", num(f.hour("precipitation_probability", i)) + "%");
+    metric(sheet, "降水量", at(f.h, "precipitation", i) + " mm");
+    gap(sheet, 10);
+    prompt.setPositiveButton("知道了", null).show();
   }
 
   void dayInfo(int i) {
@@ -658,7 +782,16 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     p.edit().putBoolean("asked", true).apply();
     base("cities", "城市管理");
     Glass g = panel("自动定位");
-    action(g, "获取当前位置", this::locate);
+    action(g, "获取当前位置", () -> locate(true));
+    if (granted() && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != 0)
+      action(
+          g,
+          "开启精确位置以获取街道",
+          () ->
+              startActivity(
+                  new Intent(
+                      android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                      android.net.Uri.parse("package:" + getPackageName()))));
     status = text(g, message, 14, ACCENT);
     status.setVisibility(message.isEmpty() ? 8 : 0);
     g = panel("城市、拼音或经纬度");
@@ -762,7 +895,8 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
           l,
           "移除",
           () ->
-              new AlertDialog.Builder(this)
+              new GlassPrompt()
+                  .setTitle("移除城市")
                   .setMessage("移除 " + x.optString("title") + "？")
                   .setPositiveButton(
                       "移除",
@@ -785,7 +919,8 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
       if (id.equals("gps"))
         text(
             g,
-            "定位于 "
+            x.optString("detail")
+                + "  ·  定位于 "
                 + new java.text.SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
                     .format(new Date(x.optLong("stamp"))),
             12,
@@ -794,6 +929,10 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
   }
 
   void locate() {
+    locate(false);
+  }
+
+  void locate(boolean fresh) {
     p.edit().putBoolean("asked", true).apply();
     if (!granted()) {
       requestPermissions(
@@ -811,11 +950,11 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
       try {
         Location l = lm.getLastKnownLocation(k);
         if (l != null
-            && l.getTime() > System.currentTimeMillis() - 900000
+            && l.getTime() > System.currentTimeMillis() - 180000
             && (best == null || best.getTime() < l.getTime())) best = l;
       } catch (Exception ignored) {
       }
-    if (best != null) {
+    if (best != null && !fresh) {
       onLocationChanged(best);
       return;
     }
@@ -869,21 +1008,16 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     double lat = l.getLatitude(), lon = l.getLongitude();
     Store.pool.execute(
         () -> {
-          String name = "";
+          Places.Label label =
+              Places.resolve(
+                  this, l, checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == 0);
           try {
-            List<Address> aa = new Geocoder(this, Locale.CHINA).getFromLocation(lat, lon, 1);
-            if (aa != null && !aa.isEmpty()) {
-              Address a = aa.get(0);
-              name =
-                  Objects.toString(a.getLocality(), "")
-                      + " "
-                      + Objects.toString(
-                          a.getSubLocality(), Objects.toString(a.getSubAdminArea(), ""));
-            }
-          } catch (Exception ignored) {
-          }
-          try {
-            JSONObject city = Store.place(name.trim(), lat, lon, true).put("stamp", l.getTime());
+            JSONObject city =
+                Store.place(label.title().trim(), lat, lon, true)
+                    .put("stamp", l.getTime())
+                    .put("detail", label.detail())
+                    .put("approx", label.approximate())
+                    .put("accuracy", l.hasAccuracy() ? Math.round(l.getAccuracy()) : -1);
             runOnUiThread(
                 () -> {
                   if (!isDestroyed()) choose(city);
@@ -914,8 +1048,9 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
         g,
         title + "   ·   " + options[p.getInt(key, def)],
         () ->
-            new AlertDialog.Builder(this)
+            new GlassPrompt()
                 .setTitle(title)
+                .selected(p.getInt(key, def))
                 .setItems(
                     options,
                     (d, i) -> {
@@ -956,7 +1091,9 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
         g,
         "刷新频率   ·   " + (interval == 0 ? "手动" : interval + " 分钟"),
         () ->
-            new AlertDialog.Builder(this)
+            new GlassPrompt()
+                .setTitle("刷新频率")
+                .selected(Arrays.asList(0, 15, 30, 60, 120).indexOf(interval))
                 .setItems(
                     new String[] {"手动", "15 分钟", "30 分钟", "60 分钟", "120 分钟"},
                     (d, i) -> {
@@ -968,6 +1105,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     link(g, "天气提醒", this::alerts);
     g = panel("个性化");
     link(g, "主题、玻璃与动态场景", this::theme);
+    link(g, "人物与穿搭", this::wardrobePage);
     link(g, "首页模块管理", this::modules);
     link(g, "小组件中心", this::widgets);
     g = panel("显示单位");
@@ -977,12 +1115,12 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     toggle(g, "距离使用英里", "mile", null);
     toggle(g, "显示农历（设备日期）", "lunar", () -> Widgets.all(this));
     g = panel("本机存储");
-    link(g, "隐私、数据来源与关于", this::about);
     link(
         g,
         "清空天气缓存",
         () ->
-            new AlertDialog.Builder(this)
+            new GlassPrompt()
+                .setTitle("清空天气缓存")
                 .setMessage("清除后需要联网刷新。")
                 .setPositiveButton(
                     "清空",
@@ -994,13 +1132,78 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
                     })
                 .setNegativeButton("取消", null)
                 .show());
+    g = panel("应用信息");
+    link(g, "关于乐游天气", this::about);
+    link(g, "隐私说明", this::privacy);
+    link(g, "数据来源与授权", () -> sources(true));
+  }
+
+  void wardrobePage() {
+    base("sub", "人物与穿搭");
+    int gender = p.getInt("person", 0), look = p.getInt("look", 0);
+    Glass top = panel("首页人物");
+    pick(top, "人物", "person", new String[] {"男生", "女生"}, 0, this::wardrobePage);
+    Switch auto = new Switch(this);
+    auto.setText("按季节和天气自动换装");
+    auto.setTextSize(15);
+    auto.setTextColor(WHITE);
+    auto.setChecked(look == 0);
+    auto.setMinHeight(px(45));
+    top.addView(auto, M, W);
+    auto.setOnCheckedChangeListener(
+        (v, enabled) -> {
+          p.edit()
+              .putInt("look", enabled ? 0 : scene.walker == null ? 1 : scene.walker.style + 1)
+              .apply();
+          wardrobePage();
+        });
+    text(top, "点击下方服装可固定款式。穿衣建议始终按实际天气计算。", 13, SOFT);
+    String[] names = {"春日", "盛夏", "金秋", "冬雪"};
+    for (int season = 0; season < 4; season++) {
+      Glass g = panel(names[season]);
+      LinearLayout choices = row(g);
+      for (int variant = 0; variant < 2; variant++) {
+        int choice = season * 2 + variant + 1;
+        Walker model = new Walker(null, gender, choice);
+        boolean selected =
+            look == choice || look == 0 && scene.walker != null && scene.walker.style == choice - 1;
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        choices.addView(tile, new LinearLayout.LayoutParams(0, W, 1));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(px(19));
+        bg.setColor(selected ? 0x3695ddff : 0x08000000);
+        if (selected) bg.setStroke(px(1), ACCENT);
+        tile.setBackground(bg);
+        View preview =
+            new View(this) {
+              protected void onDraw(Canvas canvas) {
+                float scale = min(getWidth() / 84f, getHeight() / 118f);
+                model.figure(canvas, getWidth() * .48f, getHeight() * .92f, scale, 1, 0, 0);
+              }
+            };
+        tile.addView(preview, M, px(112));
+        TextView title =
+            text(tile, (selected ? "✓  " : "") + model.styleName, 14, selected ? ACCENT : WHITE);
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(0, 0, 0, px(10));
+        tile.setOnClickListener(
+            v -> {
+              int y = scroll.getScrollY();
+              p.edit().putInt("look", choice).apply();
+              wardrobePage();
+              scroll.post(() -> scroll.scrollTo(0, y));
+            });
+      }
+    }
   }
 
   void theme() {
     base("sub", "视觉与动效");
     Glass g = panel("外观");
-    pick(g, "主题", "theme", new String[] {"自然原境", "极冰透明", "暗夜黑晶", "极光幻彩"}, 0, this::theme);
-    pick(g, "昼夜", "light", new String[] {"当地昼夜", "跟随系统", "夜晚", "白天"}, 0, this::theme);
+    pick(g, "主题", "theme", new String[] {"自然原境", "极冰透明", "暗夜黑晶", "极光幻彩", "跟随系统"}, 0, this::theme);
+    if (p.getInt("theme", 0) == 4) text(g, scene.night ? "当前随系统使用暗色外观" : "当前随系统使用浅色外观", 14, ACCENT);
+    else pick(g, "昼夜", "light", new String[] {"当地昼夜", "跟随系统", "夜晚", "白天"}, 0, this::theme);
     pick(g, "场景画质", "quality", new String[] {"高画质", "均衡", "省电", "静态"}, 1, this::theme);
     toggle(g, "传感器视差", "tilt", this::motion);
     toggle(g, "关闭贴屏雨雪", "noWindow", null);
@@ -1067,11 +1270,38 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
 
   void about() {
     base("sub", "关于乐游天气");
-    Glass g = panel("L E Y O    W E A T H E R     /     1.0.0");
+    ImageView logo = new ImageView(this);
+    logo.setImageResource(R.drawable.crystal);
+    body.addView(logo, M, px(88));
+    text(body, "乐游天气", 28, WHITE).setGravity(Gravity.CENTER);
+    text(body, "Leyo Weather   ·   v1.0.0", 15, WHITE).setGravity(Gravity.CENTER);
+    gap(body, 24);
+    Glass g = panel("开发者");
+    text(g, "By:Dons", 22, WHITE);
+    link(g, "主页   www.richldh.com", () -> openPage("https://www.richldh.com/"));
+    text(g, "GitHub", 13, SOFT);
+    link(g, "https://github.com/ldhtang-spec/", () -> openPage("https://github.com/ldhtang-spec/"));
+    g = panel("版权声明");
+    text(g, "© 2026 Dons 版权所有", 16, WHITE);
+    text(g, "第三方天气与地理数据的权利归各自权利人所有，使用时须遵守相应许可。", 14, SOFT);
+  }
+
+  void openPage(String url) {
+    try {
+      startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)));
+    } catch (ActivityNotFoundException e) {
+      toast("未找到浏览器，请访问 " + url);
+    }
+  }
+
+  void sources(boolean fromSettings) {
+    base(fromSettings ? "sub" : "detail", "数据来源与授权");
+    Glass g = panel("天气与地理数据");
     text(
         g,
-        "天气来自 Open-Meteo Best Match，当前值为模型估算。空气质量由 CAMS ENSEMBLE / Open-Meteo 提供，采用美国 AQI。地名来自"
-            + " GeoNames 和系统地理编码。数据按 CC BY 4.0 署名，已作翻译、单位转换和可视化。免费 API 仅供非商业使用。",
+        "天气来自 Open-Meteo Best Match，当前天气由数值预报模型计算，与气象站直接观测有区别。空气质量由哥白尼大气监测服务（CAMS ENSEMBLE）和"
+            + " Open-Meteo 提供，采用美国空气质量指数标准。地名来自 GeoNames（离线中文地名节选，CC BY 4.0）和系统地理编码。数据按 CC BY 4.0"
+            + " 署名，已作翻译、单位转换和可视化。免费 API 仅供非商业使用。",
         15,
         WHITE);
     link(
@@ -1088,7 +1318,12 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
                 new Intent(
                     Intent.ACTION_VIEW,
                     android.net.Uri.parse("https://creativecommons.org/licenses/by/4.0/"))));
-    g = panel("隐私");
+    link(g, "GeoNames", () -> openPage("https://www.geonames.org/"));
+  }
+
+  void privacy() {
+    base("sub", "隐私说明");
+    Glass g = panel("隐私");
     text(
         g,
         "不含广告、账户或营销追踪。地点与偏好保存在本机。系统地理编码用于解析位置，天气请求仅携带约 0.001°"
@@ -1168,7 +1403,8 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
         g,
         "选择城市",
         () ->
-            new AlertDialog.Builder(this)
+            new GlassPrompt()
+                .setTitle("选择城市")
                 .setItems(
                     options,
                     (d, i) -> {

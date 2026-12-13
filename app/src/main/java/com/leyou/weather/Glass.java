@@ -15,6 +15,8 @@ class Glass extends LinearLayout {
   Bitmap sample;
   BitmapShader texture;
   Shader lens;
+  View backdrop;
+  final int[] origin = new int[2];
 
   Glass(Scene s) {
     super(s.getContext());
@@ -51,6 +53,7 @@ class Glass extends LinearLayout {
     float w = getWidth(), h = getHeight(), r = px(28);
     if (w < 2 || h < 2) return;
     int blur = scene.prefs.getInt("blur", 12);
+    if (backdrop != null && blur > 0) blur = Math.max(blur, px(14));
     if (blur > 0 && scene.quality < 2 && scene.getWidth() > 0) {
       if (sample == null || sample.getHeight() != Math.max(2, (int) h / blur)) {
         sample =
@@ -67,19 +70,24 @@ class Glass extends LinearLayout {
           } catch (RuntimeException ignored) {
           }
       }
-      getLocationInWindow(pos);
+      getLocationOnScreen(pos);
+      View source = backdrop == null ? scene : backdrop;
+      source.getLocationOnScreen(origin);
       Canvas back = new Canvas(sample);
       back.scale(sample.getWidth() / w, sample.getHeight() / h);
-      back.translate(-pos[0], -pos[1]);
-      scene.frame(back, scene.clock());
+      back.translate(origin[0] - pos[0], origin[1] - pos[1]);
+      if (backdrop == null) scene.frame(back, scene.clock());
+      else backdrop.draw(back);
       p.setShader(lens);
-      p.setAlpha(184);
+      p.setAlpha(backdrop == null ? 184 : 222);
       c.drawRoundRect(0, 0, w, h, r, r, p);
       p.setShader(null);
     }
-    int theme = scene.prefs.getInt("theme", 0);
+    int theme = scene.theme;
     p.setColor(new int[] {0xff072441, 0xff276799, 0xff040817, 0xff362456}[theme]);
-    p.setAlpha(scene.prefs.getInt("opacity", 48) * 255 / 100);
+    int opacity = scene.prefs.getInt("opacity", 48);
+    if (backdrop != null) opacity = Math.max(45, Math.min(75, opacity + 5));
+    p.setAlpha(opacity * 255 / 100);
     c.drawRoundRect(0, 0, w, h, r, r, p);
     p.setAlpha(255);
     p.setShader(

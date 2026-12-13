@@ -17,7 +17,7 @@ class Scene extends View {
   final SharedPreferences prefs;
   final Bitmap hills, cloud;
   final boolean night, snowing, rain, storm, fog, ice, twilight;
-  final int code, quality;
+  final int code, quality, theme;
   final float breeze, sunX, sunY, amount;
   float shift, tilt;
   boolean running;
@@ -33,8 +33,8 @@ class Scene extends View {
 
   Scene(Context context, Forecast f) {
     super(context);
-    walker = f == null ? null : new Walker(f);
     prefs = Store.get(context).p;
+    walker = f == null ? null : new Walker(f, prefs.getInt("person", 0), prefs.getInt("look", 0));
     quality = prefs.getInt("quality", 1);
     for (int i = 0; i < seeds.length; i++) seeds[i] = random.nextFloat();
     code = f == null ? 1 : f.code;
@@ -53,14 +53,15 @@ class Scene extends View {
       if (b > a) progress = (now.toLocalTime().toSecondOfDay() - a) / (float) (b - a);
     }
     twilight = abs(progress - .5) < .58 && abs(progress - .5) > .41;
-    int mode = prefs.getInt("light", 0);
+    int selection = prefs.getInt("theme", 0);
+    int mode = selection == 4 ? 1 : prefs.getInt("light", 0);
     night =
         mode == 1
             ? (getResources().getConfiguration().uiMode & 48) == 32
             : mode == 2 || mode == 0 && f != null && f.n("is_day") == 0 && !twilight;
     sunX = .83f - .18f * progress;
     sunY = .414f - .225f * (float) sin(PI * progress);
-    int theme = prefs.getInt("theme", 0);
+    theme = selection == 4 ? (night ? 2 : 1) : selection;
     top =
         night
             ? 0xff050e27

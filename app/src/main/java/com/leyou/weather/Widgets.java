@@ -59,7 +59,8 @@ public class Widgets extends AppWidgetProvider {
 
   static String lunar() {
     android.icu.util.ChineseCalendar cal = new android.icu.util.ChineseCalendar();
-    return "农历 " + (cal.get(2) + 1) + "月" + cal.get(5) + "日";
+    return "农历 " + lunarDate(cal.get(android.icu.util.Calendar.MONTH) + 1,
+        cal.get(android.icu.util.Calendar.DAY_OF_MONTH), cal.get(android.icu.util.Calendar.IS_LEAP_MONTH) == 1);
   }
 
   static void label(Canvas c, Paint p, String t, float x, float y, float size, float width) {
@@ -168,7 +169,15 @@ public class Widgets extends AppWidgetProvider {
       }
       a.setColor(ink);
       label(c, a, air == null ? "—" : air.optString("us_aqi"), w / 2, h * .41f, 22 * font, w * .5f);
-      label(c, a, "US AQI", w / 2, h * .59f, 10, w * .49f);
+      label(
+          c,
+          a,
+          airGrade(air == null ? -1 : air.optInt("us_aqi", -1)),
+          w / 2,
+          h * .58f,
+          11,
+          w * .5f);
+      label(c, a, "空气指数 · 美国标准", w / 2, h * .74f, 10, w * .8f);
       label(c, a, title + " " + stamp, w / 2, h * .9f, 10, w * .9f);
       return b;
     }

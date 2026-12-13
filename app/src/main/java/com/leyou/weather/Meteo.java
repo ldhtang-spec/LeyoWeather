@@ -4,6 +4,33 @@ import java.time.*;
 import java.util.*;
 
 class Meteo {
+  static String lunarDate(int month, int day, boolean leap) {
+    String[] months = {"正", "二", "三", "四", "五", "六", "七", "八", "九", "十", "冬", "腊"};
+    String digits = "〇一二三四五六七八九十";
+    String prefix = (leap ? "闰" : "") + months[month - 1] + "月";
+    if (day <= 10) return prefix + "初" + digits.charAt(day);
+    String tens = day >= 30 ? "三十" : day >= 20 ? "二十" : "十";
+    return prefix + tens + (day % 10 == 0 ? "" : digits.substring(day % 10, day % 10 + 1)) + "日";
+  }
+  static int wardrobe(int month, boolean south, double feels, boolean snow, double wind) {
+    int local = (month - 1 + (south ? 6 : 0)) % 12 + 1;
+    if (feels < 5 || snow) return 3;
+    if (feels >= 26) return 1;
+    if (feels < 14 || wind >= 30) return 2;
+    if (local >= 6 && local <= 8 && feels >= 21) return 1;
+    return local >= 9 && local <= 11 ? 2 : 0;
+  }
+
+  static String airGrade(int index) {
+    if (index < 0) return "暂无数据";
+    if (index <= 50) return "良好";
+    if (index <= 100) return "一般";
+    if (index <= 150) return "敏感人群需注意";
+    if (index <= 200) return "不健康";
+    if (index <= 300) return "非常不健康";
+    return "危险";
+  }
+
   static String sky(int c) {
     return switch (c) {
       case 0 -> "晴";
