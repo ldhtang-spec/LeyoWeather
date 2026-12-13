@@ -19,6 +19,10 @@ final class Walker {
     {"anim_m_0.webp", "anim_m_1.webp", "anim_m_2.webp", "anim_m_3.webp", "anim_m_rain.webp"},
     {"anim_f_0.webp", "anim_f_1.webp", "anim_f_2.webp", "anim_f_3.webp", "anim_f_rain.webp"}
   };
+  private static final String[][] IDLE_ASSETS = {
+    {"idle_m_0.webp", "idle_m_1.webp", "idle_m_2.webp", "idle_m_3.webp", "idle_m_rain.webp"},
+    {"idle_f_0.webp", "idle_f_1.webp", "idle_f_2.webp", "idle_f_3.webp", "idle_f_rain.webp"}
+  };
   private static final int[][] STATIC_SPRITES = {
     {
       R.drawable.char_m_0,
@@ -62,8 +66,10 @@ final class Walker {
   final double feels;
   private final Context appCtx;
   private final int staticRes;
-  private final Drawable anim;
-  private boolean started;
+  private final View hostView;
+  private final String idleAsset;
+  private Drawable anim;
+  private boolean started, inIdle;
   private final Shader shadow =
       new RadialGradient(0, 0, 1, 0x62041220, 0x00041220, Shader.TileMode.CLAMP);
 
@@ -94,6 +100,10 @@ final class Walker {
     umbrella = (f.code >= 51 || f.n("precipitation") > 0) && !snow(f.code) && f.code < 95;
     slot = umbrella ? 4 : season;
 
+    appCtx = ctx.getApplicationContext();
+    hostView = host;
+    staticRes = STATIC_SPRITES[g][slot];
+    idleAsset = "anim/" + IDLE_ASSETS[g][slot];
     Drawable decoded = null;
     if (Build.VERSION.SDK_INT >= 28) {
       try {
@@ -103,12 +113,17 @@ final class Walker {
         if (decoded instanceof AnimatedImageDrawable aid) {
           aid.setRepeatCount(0);
           aid.setCallback(host);
+          aid.registerAnimationCallback(
+              new Animatable2.AnimationCallback() {
+                @Override
+                public void onAnimationEnd(Drawable d) {
+                  switchToIdleLoop();
+                }
+              });
         }
       } catch (Exception ignored) {
       }
     }
-    appCtx = ctx.getApplicationContext();
-    staticRes = STATIC_SPRITES[g][slot];
     anim = decoded;
 
     String advice = OUTFIT_COPY[g][slot];
@@ -127,6 +142,23 @@ final class Walker {
     if (feels - low >= 5 && low < 21)
       advice += "。未来4小时体感下降明显，" + (low < 5 ? "备好保暖层" : "带件可穿脱的外套");
     outfit = advice;
+  }
+
+  private void switchToIdleLoop() {
+    if (inIdle || Build.VERSION.SDK_INT < 28) return;
+    inIdle = true;
+    try {
+      Drawable next =
+          ImageDecoder.decodeDrawable(ImageDecoder.createSource(appCtx.getAssets(), idleAsset));
+      if (next instanceof AnimatedImageDrawable aid) {
+        aid.setRepeatCount(AnimatedImageDrawable.REPEAT_INFINITE);
+        aid.setCallback(hostView);
+        anim = aid;
+        aid.start();
+        hostView.invalidate();
+      }
+    } catch (Exception ignored) {
+    }
   }
 
   void draw(Canvas c, float w, float h, float speed, boolean still, int skyColor, int groundColor) {
