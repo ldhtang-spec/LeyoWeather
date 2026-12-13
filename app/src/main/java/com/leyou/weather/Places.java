@@ -8,9 +8,9 @@ import java.io.*;
 import java.util.*;
 
 final class Places {
-  record Label(String title, String detail, boolean approximate, String country) {
+  record Label(String title, String detail, boolean approximate, String country, String province) {
     Label(String title, String detail, boolean approximate) {
-      this(title, detail, approximate, "");
+      this(title, detail, approximate, "", "");
     }
   }
 
@@ -54,7 +54,12 @@ final class Places {
             if (city.isEmpty() || city.matches("[0-9., +\\-]+")) continue;
             if (district.equals(city)) district = "";
             if (road.equals(district) || road.equals(city)) road = "";
-            return new Label(city + " " + district, road, false, clean(a.getCountryCode()));
+            return new Label(
+                city + " " + district,
+                road,
+                false,
+                clean(a.getCountryCode()),
+                clean(a.getAdminArea()));
           }
       } catch (Exception ignored) {
       }

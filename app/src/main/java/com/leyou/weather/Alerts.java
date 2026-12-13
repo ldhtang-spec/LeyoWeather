@@ -7,11 +7,12 @@ import java.util.*;
 import org.json.*;
 
 /**
- * Fetches active official meteorological warnings from China NMC (www.nmc.cn) over HTTPS without an
- * API key, cached for 15 minutes and matched locally to the active Chinese city/district.
+ * Fetches active official meteorological warnings from the China Meteorological Administration /
+ * NMC network (www.nmc.cn, HTTPS, no API key, 15-minute cache). Cascades locally across
+ * district/county -> municipal -> provincial -> national warnings so disasters are never missed.
  */
 final class Alerts {
-  record Warning(String title, String time, String url, String level, int color) {}
+  record Warning(String title, String time, String url, String level, int color, String scope) {}
 
   private static final long CACHE_MS = 15 * 60 * 1000L;
 
@@ -27,7 +28,7 @@ final class Alerts {
     if (!inChina) return Collections.emptyList();
     String title = city.optString("title");
     if (title.isEmpty() || title.equals("当前位置")) return Collections.emptyList();
-    return match(cachedFeed(p), title);
+    return match(cachedFeed(p), title, city.optString("province"));
   }
 
   static void refreshIfNeeded(SharedPreferences p) {
@@ -38,9 +39,9 @@ final class Alerts {
     try {
       c =
           (HttpURLConnection)
-              new URL("https://www.nmc.cn/rest/findAlarm?pageNo=1&pageSize=200").openConnection();
+              new URL("https://www.nmc.cn/rest/findAlarm?pageNo=1&pageSize=600").openConnection();
       c.setConnectTimeout(5000);
-      c.setReadTimeout(6500);
+      c.setReadTimeout(7500);
       c.setInstanceFollowRedirects(false);
       if (c.getResponseCode() != 200) return;
       ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -49,7 +50,7 @@ final class Alerts {
         int n;
         while ((n = in.read(b)) != -1) {
           out.write(b, 0, n);
-          if (out.size() > 600000) return;
+          if (out.size() > 900000) return;
         }
       }
       JSONObject root = new JSONObject(out.toString("UTF-8"));
@@ -76,53 +77,87 @@ final class Alerts {
     }
   }
 
-  static List<Warning> match(JSONArray list, String cityTitle) {
-    if (list == null || list.length() == 0 || cityTitle == null || cityTitle.isEmpty())
-      return Collections.emptyList();
-    List<String> tokens = new ArrayList<>();
-    for (String part : cityTitle.split("[\\s　·]+")) {
-      String clean = part.replaceAll("附近$", "").replaceAll("(省|市|区|县|旗|自治州|地区|盟)$", "");
-      if (clean.length() >= 2) tokens.add(clean);
-    }
-    if (tokens.isEmpty()) return Collections.emptyList();
-    // Prefer more specific (district/county) token at the end, then city token
-    Collections.reverse(tokens);
-    List<Warning> exact = new ArrayList<>(), broader = new ArrayList<>();
+  private static String stripAdmin(String raw) {
+    if (raw == null) return "";
+    return raw.trim()
+        .replaceAll("附近$", "")
+        .replaceAll("(省|市|区|县|旗|自治州|地区|盟|壮族自治区|回族自治区|维吾尔自治区|自治区|特别行政区)$", "");
+  }
+
+  private static Warning parse(String title, String time, String path, String scope) {
+    String level =
+        title.contains("红色")
+            ? "红"
+            : title.contains("橙色")
+                ? "橙"
+                : title.contains("黄色") ? "黄" : title.contains("蓝色") ? "蓝" : "警";
+    int color =
+        switch (level) {
+          case "红" -> 0xffe53935;
+          case "橙" -> 0xfffb8c00;
+          case "黄" -> 0xfffbc02d;
+          case "蓝" -> 0xff1e88e5;
+          default -> 0xff546e7a;
+        };
+    String url =
+        path.startsWith("http")
+            ? path
+            : path.isEmpty() ? "https://www.nmc.cn/publish/alarm.html" : "https://www.nmc.cn" + path;
+    return new Warning(title, time, url, level, color, scope);
+  }
+
+  /** 4-tier cascade: District/County -> Municipal -> Provincial -> National (中央气象台). */
+  static List<Warning> match(JSONArray list, String cityTitle, String province) {
+    if (list == null || list.length() == 0) return Collections.emptyList();
+    List<String[]> entries = new ArrayList<>(list.length());
     for (int i = 0; i < list.length(); i++) {
       JSONObject item = list.optJSONObject(i);
       if (item == null) continue;
       String t = item.optString("title");
-      if (t.isEmpty()) continue;
-      int hit = -1;
-      for (int k = 0; k < tokens.size(); k++) {
-        if (t.contains(tokens.get(k))) {
-          hit = k;
-          break;
-        }
-      }
-      if (hit < 0) continue;
-      String level =
-          t.contains("红色")
-              ? "红"
-              : t.contains("橙色") ? "橙" : t.contains("黄色") ? "黄" : t.contains("蓝色") ? "蓝" : "警";
-      int color =
-          switch (level) {
-            case "红" -> 0xffe53935;
-            case "橙" -> 0xfffb8c00;
-            case "黄" -> 0xfffbc02d;
-            case "蓝" -> 0xff1e88e5;
-            default -> 0xff546e7a;
-          };
-      String path = item.optString("url");
-      String url =
-          path.startsWith("http")
-              ? path
-              : path.isEmpty() ? "https://www.nmc.cn/publish/alarm.html" : "https://www.nmc.cn" + path;
-      Warning w = new Warning(t, item.optString("issuetime"), url, level, color);
-      if (hit == 0) exact.add(w);
-      else broader.add(w);
+      if (!t.isEmpty())
+        entries.add(new String[] {t, item.optString("issuetime"), item.optString("url")});
     }
-    List<Warning> out = !exact.isEmpty() ? exact : broader;
+    return matchEntries(entries, cityTitle, province);
+  }
+
+  static List<Warning> matchEntries(List<String[]> entries, String cityTitle, String province) {
+    if (entries == null || entries.isEmpty() || cityTitle == null || cityTitle.isEmpty())
+      return Collections.emptyList();
+    List<String> parts = new ArrayList<>();
+    for (String part : cityTitle.split("[\\s　·]+")) {
+      String clean = stripAdmin(part);
+      if (clean.length() >= 2) parts.add(clean);
+    }
+    String district = parts.size() >= 2 ? parts.get(parts.size() - 1) : "";
+    String city = !parts.isEmpty() ? parts.get(0) : "";
+    String prov = stripAdmin(province);
+
+    List<Warning> districtHits = new ArrayList<>();
+    List<Warning> cityHits = new ArrayList<>();
+    List<Warning> provHits = new ArrayList<>();
+    List<Warning> nationalHits = new ArrayList<>();
+
+    for (String[] item : entries) {
+      String t = item[0];
+      if (!district.isEmpty() && t.contains(district)) {
+        districtHits.add(parse(t, item[1], item[2], "区县级预警"));
+      } else if (!city.isEmpty() && t.contains(city)) {
+        cityHits.add(parse(t, item[1], item[2], "市级预警"));
+      } else if (!prov.isEmpty()
+          && (t.startsWith(prov) || t.contains(prov + "省气象台") || t.contains(prov + "气象台"))
+          && (t.contains("省气象台") || t.contains("自治区气象台") || t.contains("市气象台"))) {
+        provHits.add(parse(t, item[1], item[2], "省级预警"));
+      } else if (t.contains("中央气象台")) {
+        nationalHits.add(parse(t, item[1], item[2], "中央气象台"));
+      }
+    }
+
+    List<Warning> out =
+        !districtHits.isEmpty()
+            ? districtHits
+            : !cityHits.isEmpty()
+                ? cityHits
+                : !provHits.isEmpty() ? provHits : nationalHits;
     return out.size() > 3 ? out.subList(0, 3) : out;
   }
 }

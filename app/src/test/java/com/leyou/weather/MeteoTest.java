@@ -216,4 +216,18 @@ public class MeteoTest {
     assertEquals("满月", moon(14.8));
     assertEquals("新月", moon(29.5));
   }
+
+  @Test
+  public void alertCascadeFallback() {
+    java.util.List<String[]> feed =
+        java.util.Arrays.asList(
+            new String[] {"中央气象台发布寒潮蓝色预警", "2026/12/13 18:00", "/n.html"},
+            new String[] {"安徽省气象台发布大风蓝色预警信号", "2026/12/13 17:00", "/p.html"},
+            new String[] {"安徽省芜湖市气象台发布道路结冰黄色预警信号", "2026/12/13 17:30", "/c.html"},
+            new String[] {"安徽省芜湖市繁昌区气象台发布大风橙色预警信号", "2026/12/13 17:45", "/d.html"});
+    assertEquals("区县级预警", Alerts.matchEntries(feed, "芜湖市 繁昌区", "安徽省").get(0).scope());
+    assertEquals("市级预警", Alerts.matchEntries(feed, "芜湖市 镜湖区", "安徽省").get(0).scope());
+    assertEquals("省级预警", Alerts.matchEntries(feed, "合肥市 蜀山区", "安徽省").get(0).scope());
+    assertEquals("中央气象台", Alerts.matchEntries(feed, "杭州市 西湖区", "浙江省").get(0).scope());
+  }
 }

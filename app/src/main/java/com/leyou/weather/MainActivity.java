@@ -632,7 +632,8 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     if (p.getBoolean("lunar", true)) text(hero, lunar(), 14, WHITE);
     List<Alerts.Warning> warnings = Alerts.forCity(p, city, f.zone.getId());
     if (!warnings.isEmpty()) {
-      Glass alertCard = panel("气象灾害预警 · 中央气象台");
+      String scope = warnings.get(0).scope();
+      Glass alertCard = panel("气象灾害预警 · " + scope);
       for (Alerts.Warning w : warnings) {
         LinearLayout wr = row(alertCard);
         wr.setPadding(0, px(4), 0, px(4));
@@ -1189,7 +1190,8 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
                                                 r.getDouble("latitude"),
                                                 r.getDouble("longitude"),
                                                 false)
-                                            .put("country", r.optString("country_code")));
+                                            .put("country", r.optString("country_code"))
+                                            .put("province", r.optString("admin1")));
                                   } catch (Exception e) {
                                     toast(e.getMessage());
                                   }
@@ -1406,6 +1408,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
                 Store.place(label.title().trim(), lat, lon, true)
                     .put("stamp", l.getTime())
                     .put("country", label.country())
+                    .put("province", label.province())
                     .put("detail", label.detail())
                     .put("approx", label.approximate())
                     .put("accuracy", l.hasAccuracy() ? Math.round(l.getAccuracy()) : -1);
@@ -1772,7 +1775,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     logo.setImageResource(R.drawable.crystal);
     body.addView(logo, M, px(88));
     text(body, "乐游天气", 28, WHITE).setGravity(Gravity.CENTER);
-    text(body, "Leyo Weather   ·   v1.2.3", 15, WHITE).setGravity(Gravity.CENTER);
+    text(body, "Leyo Weather   ·   v1.3.0", 15, WHITE).setGravity(Gravity.CENTER);
     gap(body, 24);
     Glass g = panel("开发者");
     text(g, "By:Dons", 22, WHITE);
