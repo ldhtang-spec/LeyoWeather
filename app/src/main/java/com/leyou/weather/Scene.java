@@ -297,6 +297,35 @@ class Scene extends View {
 
   WindowWeather foregroundWeather;
 
+  private Bitmap frost;
+  private int frostWidth, frostHeight, frostBlur;
+
+  // Shared low-resolution landscape for the frosted surfaces. Only software
+  // resources created by this scene are sampled, never Views or hardware bitmaps.
+  Bitmap frostLayer() {
+    int w = getWidth(), h = getHeight(), blur = prefs.getInt("blur", 12);
+    if (quality >= 2 || blur <= 0 || w <= 0 || h <= 0) return null;
+    if (frost != null && w == frostWidth && h == frostHeight && blur == frostBlur) return frost;
+    float step =
+        Math.max(
+            Math.max(w, h) / 320f,
+            getResources().getDisplayMetrics().density * Math.max(2, blur * .65f));
+    int x = Math.max(2, Math.round(w / step)), y = Math.max(2, Math.round(h / step));
+    Bitmap layer = Bitmap.createBitmap(x, y, Bitmap.Config.ARGB_8888);
+    Canvas c = new Canvas(layer);
+    Paint tint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    tint.setShader(new LinearGradient(0, 0, 0, y * .49f, top, horizon, Shader.TileMode.CLAMP));
+    c.drawRect(0, 0, x, y, tint);
+    tint.setShader(null);
+    c.drawBitmap(hills, null, new RectF(-x * .045f, y * .366f, x * 1.045f, y * 1.12f), tint);
+    if (fog || snowing || rain) c.drawColor(fog ? 0x77879cb2 : snowing ? 0x4496b4cb : 0x440a192d);
+    frostWidth = w;
+    frostHeight = h;
+    frostBlur = blur;
+    frost = layer;
+    return layer;
+  }
+
   float clock() {
     return quality == 3
         ? 0

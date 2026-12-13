@@ -59,8 +59,11 @@ public class Widgets extends AppWidgetProvider {
 
   static String lunar() {
     android.icu.util.ChineseCalendar cal = new android.icu.util.ChineseCalendar();
-    return "农历 " + lunarDate(cal.get(android.icu.util.Calendar.MONTH) + 1,
-        cal.get(android.icu.util.Calendar.DAY_OF_MONTH), cal.get(android.icu.util.Calendar.IS_LEAP_MONTH) == 1);
+    return "农历 "
+        + lunarDate(
+            cal.get(android.icu.util.Calendar.MONTH) + 1,
+            cal.get(android.icu.util.Calendar.DAY_OF_MONTH),
+            cal.get(android.icu.util.Calendar.IS_LEAP_MONTH) == 1);
   }
 
   static void label(Canvas c, Paint p, String t, float x, float y, float size, float width) {
@@ -149,35 +152,35 @@ public class Widgets extends AppWidgetProvider {
               + new java.text.SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
                   .format(new Date(o.optLong("stamp")));
     if (k == 6) {
-      JSONObject air = f.raw.optJSONObject("air");
+      Air air = new Air(f, o);
       float r = min(w, h) * .31f;
       a.setStyle(Paint.Style.STROKE);
       a.setStrokeWidth(5);
       a.setColor(0x44ffffff);
       c.drawCircle(w / 2, h * .46f, r, a);
-      if (air != null) {
-        a.setColor(air.optInt("us_aqi") < 100 ? 0xff87e3bc : 0xffffb875);
+      if (air.index >= 0) {
+        a.setColor(air.poor() ? 0xffffb875 : 0xff87e3bc);
         c.drawArc(
             w / 2 - r,
             h * .46f - r,
             w / 2 + r,
             h * .46f + r,
             135,
-            min(1, air.optInt("us_aqi") / 300f) * 285,
+            min(1, air.index / (air.standard == Air.Standard.EU ? 120f : 300f)) * 285,
             false,
             a);
       }
       a.setColor(ink);
-      label(c, a, air == null ? "—" : air.optString("us_aqi"), w / 2, h * .41f, 22 * font, w * .5f);
       label(
           c,
           a,
-          airGrade(air == null ? -1 : air.optInt("us_aqi", -1)),
+          air.index < 0 ? "—" : String.valueOf(air.index),
           w / 2,
-          h * .58f,
-          11,
+          h * .41f,
+          22 * font,
           w * .5f);
-      label(c, a, "空气指数 · 美国标准", w / 2, h * .74f, 10, w * .8f);
+      label(c, a, air.grade, w / 2, h * .58f, 11, w * .5f);
+      label(c, a, air.label, w / 2, h * .74f, 10, w * .8f);
       label(c, a, title + " " + stamp, w / 2, h * .9f, 10, w * .9f);
       return b;
     }

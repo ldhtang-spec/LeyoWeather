@@ -4,6 +4,11 @@ import java.time.*;
 import java.util.*;
 
 class Meteo {
+  static float edgeAlpha(int visible, int distance) {
+    float v = Math.max(0f, Math.min(1f, visible / (float) distance));
+    return v * v * (3 - 2 * v);
+  }
+
   static String lunarDate(int month, int day, boolean leap) {
     String[] months = {"正", "二", "三", "四", "五", "六", "七", "八", "九", "十", "冬", "腊"};
     String digits = "〇一二三四五六七八九十";
@@ -12,6 +17,18 @@ class Meteo {
     String tens = day >= 30 ? "三十" : day >= 20 ? "二十" : "十";
     return prefix + tens + (day % 10 == 0 ? "" : digits.substring(day % 10, day % 10 + 1)) + "日";
   }
+
+  static String accessories(boolean female, int style) {
+    return switch (style) {
+      case 0 -> female ? "、百褶裙和打底裤" : "、长裤和运动鞋";
+      case 1 -> "、长裤和运动鞋";
+      case 2 -> female ? "和遮阳帽" : "、短裤和遮阳帽";
+      case 3 -> "、短裤和遮阳帽";
+      case 4, 5 -> female && style == 5 ? "、厚打底裤、围巾和短靴" : "、长裤、围巾和短靴";
+      default -> "、针织帽、围巾和冬靴";
+    };
+  }
+
   static int wardrobe(int month, boolean south, double feels, boolean snow, double wind) {
     int local = (month - 1 + (south ? 6 : 0)) % 12 + 1;
     if (feels < 5 || snow) return 3;

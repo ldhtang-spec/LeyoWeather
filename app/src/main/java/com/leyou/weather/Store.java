@@ -59,7 +59,7 @@ class OpenMeteoProvider implements WeatherProvider {
         }
         JSONObject o = new JSONObject(out.toString("UTF-8"));
         if (type.equals("forecast") && new Forecast(o).stale()) throw new IOException("数据时间异常");
-        if (type.equals("air-quality")) o.getJSONObject("current").getInt("us_aqi");
+        if (type.equals("air-quality")) o.getJSONObject("current").getString("time");
         p.edit()
             .putString(
                 type,
@@ -233,6 +233,7 @@ class Store extends SQLiteOpenHelper {
     long now = System.currentTimeMillis();
     if (old != null
         && !force
+        && old.raw.optInt("airSchema") == 2
         && now - old.raw.optLong("saved") < p.getInt("interval", 30) * 60000L
         && !old.stale()) return old;
     String pair = city(id).getString("pair");
@@ -244,16 +245,19 @@ class Store extends SQLiteOpenHelper {
     Forecast f = new Forecast(o);
     if (f.stale() || old != null && f.time.isBefore(old.time))
       throw new IOException("返回数据过期，请检查设备时间");
-    o.put("saved", now);
+    o.put("saved", now).put("airSchema", 2);
     try {
       o.put(
           "air",
-          provider
-              .fetch(
+          Air.decode(
+              provider.fetch(
                   "air-quality",
                   q
-                      + "&current=us_aqi,pm2_5,pm10,ozone,nitrogen_dioxide,sulphur_dioxide,carbon_monoxide")
-              .getJSONObject("current"));
+                      + "&current=us_aqi,european_aqi,"
+                      + Air.FIELDS
+                      + "&hourly="
+                      + Air.FIELDS
+                      + "&past_hours=1&forecast_hours=1")));
     } catch (Exception ignored) {
     }
     if (!city(id).optString("pair").equals(pair)) throw new IOException("城市已更改");

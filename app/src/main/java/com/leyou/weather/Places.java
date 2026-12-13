@@ -8,10 +8,28 @@ import java.io.*;
 import java.util.*;
 
 final class Places {
-  record Label(String title, String detail, boolean approximate) {}
+  record Label(String title, String detail, boolean approximate, String country) {
+    Label(String title, String detail, boolean approximate) {
+      this(title, detail, approximate, "");
+    }
+  }
 
   static String clean(String v) {
     return v == null ? "" : v.trim();
+  }
+
+  static String homeTitle(String value) {
+    String full = clean(value);
+    if (full.isEmpty()) return "当前位置";
+    String[] parts = full.split("[\\s　·]+");
+    for (int i = parts.length - 1; i >= 0; i--) {
+      String part = parts[i];
+      if (!part.matches(".+[区县旗](附近)?")) continue;
+      int city = part.lastIndexOf('市');
+      if (city > 0 && city + 1 < part.length() - 1) return part.substring(city + 1);
+      return part;
+    }
+    return full;
   }
 
   static Label resolve(Context c, Location fix, boolean fine) {
@@ -36,7 +54,7 @@ final class Places {
             if (city.isEmpty() || city.matches("[0-9., +\\-]+")) continue;
             if (district.equals(city)) district = "";
             if (road.equals(district) || road.equals(city)) road = "";
-            return new Label(city + " " + district, road, false);
+            return new Label(city + " " + district, road, false, clean(a.getCountryCode()));
           }
       } catch (Exception ignored) {
       }

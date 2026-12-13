@@ -91,11 +91,6 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     t.setMinHeight(px(48));
     t.setGravity(Gravity.CENTER);
     t.setPadding(px(9), px(6), px(9), px(6));
-    t.setBackground(
-        new RippleDrawable(
-            android.content.res.ColorStateList.valueOf(0x44ffffff),
-            null,
-            new ColorDrawable(Color.WHITE)));
     t.setOnClickListener(v -> r.run());
     return t;
   }
@@ -144,6 +139,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
 
   protected void onCreate(Bundle b) {
     super.onCreate(b);
+    LocalErrors.install(this);
     dp = getResources().getDisplayMetrics().density;
     db = Store.get(this);
     p = db.p;
@@ -265,7 +261,27 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     else home();
   }
 
+  // Drive opacity by the visible distance, not a fresh animation on every scroll event.
+  void updatePanels(int y) {
+    int start = y + bar.getHeight(), end = y + scroll.getHeight() - bottom;
+    boolean animate =
+        scene.quality != 3
+            && p.getInt("motion", 70) > 0
+            && android.animation.ValueAnimator.areAnimatorsEnabled();
+    for (int i = 0; i < body.getChildCount(); i++) {
+      View child = body.getChildAt(i);
+      if (child instanceof Space) continue;
+      int visible = Math.min(child.getBottom() - start, end - child.getTop());
+      int distance = Math.max(1, Math.min(child.getHeight(), px(74)));
+      float alpha = animate ? Meteo.edgeAlpha(visible, distance) : 1f;
+      if (child.getAlpha() != alpha) child.setAlpha(alpha);
+      if (child instanceof Glass && visible > 0) child.invalidate();
+    }
+  }
+
   void base(String name, String title) {
+    if (scroll != null) scroll.setOnScrollChangeListener(null);
+    if (body != null) body.animate().cancel();
     page = name;
     status = null;
     if (scene != null) scene.running = false;
@@ -299,8 +315,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
       backButton.setImageResource(R.drawable.back);
       backButton.setScaleType(ImageView.ScaleType.CENTER);
       backButton.setPadding(0, 0, 0, 0);
-      backButton.setBackground(
-          new RippleDrawable(android.content.res.ColorStateList.valueOf(0x44ffffff), null, null));
+      backButton.setBackground(null);
       backButton.setContentDescription("返回");
       backButton.setOnClickListener(v -> back());
       LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(px(48), px(48));
@@ -316,26 +331,21 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
       action(bar, "↻", () -> refresh(true)).setTextSize(25);
       action(bar, "•••", this::settings).setContentDescription("设置");
     }
+    body.addOnLayoutChangeListener(
+        (view, l, t, r, b, ol, ot, or, ob) -> {
+          if (view == body) updatePanels(scroll.getScrollY());
+        });
     scroll.setOnScrollChangeListener(
         (v, x, y, ox, oy) -> {
-          scene.shift = min(px(44), y * .12f);
+          scene.shift = max(0, min(px(44), y * .12f));
           scene.invalidate();
-          for (int z = 0; z < body.getChildCount(); z++) {
-            View child = body.getChildAt(z);
-            if (child instanceof Glass
-                && child.getTop() < y + v.getHeight()
-                && child.getBottom() > y) child.invalidate();
-          }
-          float u = min(1, y / (150 * dp));
+          updatePanels(y);
+          float u = max(0, min(1, y / (150 * dp)));
           bar.setBackgroundColor(Color.argb((int) (230 * u), 10, 34, 61));
-          if (main && f != null)
+          if (main && f != null && (y >= 150 * dp) != (oy >= 150 * dp))
             headline.setText(
                 title + (u >= 1 ? "   " + temp(f.n("temperature_2m")) + " " + sky(f.code) : ""));
         });
-    if (scene.quality != 3 && p.getInt("motion", 70) > 0) {
-      body.setAlpha(.2f);
-      body.animate().alpha(1).setDuration(260).start();
-    }
   }
 
   float sx, sy;
@@ -356,16 +366,26 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
           && sx > root.getWidth() * .65f
           && sy > root.getHeight() * .405f
           && sy < root.getHeight() * .578f) {
-        new GlassPrompt()
-            .setTitle("今日穿搭  ·  体感 " + temp(f.n("apparent_temperature")))
-            .setMessage(
-                "人物穿搭  ·  "
-                    + scene.walker.styleName
-                    + "\n\n建议穿着"
-                    + scene.walker.outfit
-                    + "。\n根据当前体感温度、天气和风速推算，仅供参考。")
-            .setPositiveButton("知道了", null)
-            .show();
+        Walker person = scene.walker;
+        GlassPrompt prompt =
+            new GlassPrompt()
+                .setTitle("今日穿搭  ·  体感 " + temp(f.n("apparent_temperature")))
+                .setMessage(
+                    (person.fixed ? "当前固定穿搭  ·  " + person.styleName + "\n\n" : "")
+                        + "天气建议  ·  "
+                        + person.outfit
+                        + "。\n根据体感温度、天气和风速推算，仅供参考。");
+        if (person.fixed) {
+          prompt
+              .setNegativeButton("保持固定", null)
+              .setPositiveButton(
+                  "自动换装",
+                  (d, i) -> {
+                    p.edit().putInt("look", 0).apply();
+                    home();
+                  });
+        } else prompt.setPositiveButton("知道了", null);
+        prompt.show();
         return true;
       }
       if (swipe && e.getAction() == 1) {
@@ -412,7 +432,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     JSONObject city = db.city(db.active());
     String title = city.optString("title");
     if (db.active().equals("gps") && title.equals(city.optString("pair"))) title = "当前位置";
-    base("home", (db.active().equals("gps") ? "⌖  " : "") + title);
+    base("home", Places.homeTitle(title));
     if (f == null) {
       gap(body, 112);
       Glass g = panel("乐游天气");
@@ -430,7 +450,6 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
         max(
             px(286),
             (int) (getResources().getDisplayMetrics().heightPixels * .595f) - top - px(71)));
-    if (!city.optString("detail").isEmpty()) text(hero, city.optString("detail"), 14, ACCENT);
     text(hero, sky(f.code) + "   ·   体感 " + temp(f.n("apparent_temperature")), 18, WHITE);
     TextView big = text(hero, temp(f.n("temperature_2m")), 106, WHITE);
     big.setTypeface(Typeface.create("sans-serif-thin", 0));
@@ -519,18 +538,26 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
         text(g, "暂未取得空气数据", 15, WHITE);
         return;
       }
-      int index = air.optInt("us_aqi", -1);
+      Air regional = new Air(f, db.city(db.active()));
+      int index = regional.index;
       LinearLayout summary = row(g);
       text(summary, index < 0 ? "—" : String.valueOf(index), 32, WHITE);
-      text(summary, "   " + airGrade(index), 19, WHITE);
-      text(g, "空气质量指数（美国标准）", 14, ACCENT);
+      text(summary, "   " + regional.grade, 19, WHITE);
+      text(g, regional.label, 14, ACCENT);
+      if (regional.standard == Air.Standard.CN)
+        text(g, "按 HJ 633—2026 分级 · 逐小时模型浓度推算，非官方实测", 12, SOFT);
+      if (regional.levels == null) {
+        text(g, "需刷新空气数据", 14, SOFT);
+        return;
+      }
+      JSONObject levels = regional.levels;
       text(g, "数据时间  " + air.optString("time").replace('T', ' '), 13, SOFT);
       text(g, "污染物浓度（微克/立方米）", 12, SOFT);
       String[] names = {"细颗粒物（PM2.5）", "可吸入颗粒物（PM10）", "臭氧", "二氧化氮", "二氧化硫", "一氧化碳"};
       int j = 0;
       for (String key :
           "pm2_5 pm10 ozone nitrogen_dioxide sulphur_dioxide carbon_monoxide".split(" "))
-        metric(g, names[j++], air.isNull(key) ? "—" : air.optString(key));
+        metric(g, names[j++], levels.isNull(key) ? "—" : levels.optString(key));
     } else if (k == 4) {
       int i = max(0, f.start - (f.time.getMinute() == 0 ? 0 : 1));
       double vis = f.hour("visibility", i);
@@ -558,19 +585,14 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
       double t = f.n("apparent_temperature"), u = f.hour("uv_index", max(0, f.start - 1));
       boolean wet = f.day("precipitation_probability_max", 0) >= 40 || f.n("precipitation") > 0;
       text(g, "本地计算，仅供参考，非官方预警", 13, ACCENT);
-      text(g, "穿衣  ·  " + scene.walker.outfit, 15, WHITE);
+      if (scene.walker.fixed) text(g, "人物固定穿搭  ·  " + scene.walker.styleName, 13, SOFT);
+      text(g, "穿衣建议  ·  " + scene.walker.outfit, 15, WHITE);
       metric(g, "雨具", wet ? "随身带伞" : "降水风险较低");
       metric(g, "洗车", wet || f.day("precipitation_probability_max", 1) > 45 ? "建议推迟" : "可安排");
       metric(
           g,
           "运动",
-          wet
-                  || t < -10
-                  || t > 32
-                  || f.raw.optJSONObject("air") != null
-                      && f.raw.optJSONObject("air").optInt("us_aqi") > 100
-              ? "优先室内"
-              : "可适量户外活动");
+          wet || t < -10 || t > 32 || new Air(f, db.city(db.active())).poor() ? "优先室内" : "可适量户外活动");
       metric(g, "防晒", u >= 3 ? "注意遮阳" : "常规防护");
       metric(g, "晾晒", wet || f.n("relative_humidity_2m") > 80 ? "优先室内" : "可户外晾晒");
       metric(
@@ -600,7 +622,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
       window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
       window.setDimAmount(.26f);
       window.setElevation(0);
-      sheet.backdrop = root;
+      sheet.modal = true;
       sheet.setPadding(px(23), px(18), px(23), px(10));
       ScrollView holder = new ScrollView(MainActivity.this);
       holder.setVerticalScrollBarEnabled(false);
@@ -662,11 +684,6 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
         weight(label);
         if (i == selected) text(option, "✓", 19, ACCENT);
         option.setSelected(i == selected);
-        option.setBackground(
-            new RippleDrawable(
-                android.content.res.ColorStateList.valueOf(0x44ffffff),
-                null,
-                new ColorDrawable(WHITE)));
         option.setOnClickListener(v -> chooseItem(click, index));
       }
       negative = "取消";
@@ -674,6 +691,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     }
 
     void show() {
+      if (isFinishing() || isDestroyed() || !root.isAttachedToWindow()) return;
       if (positive != null || negative != null) {
         line();
         LinearLayout buttons = row(sheet);
@@ -687,8 +705,12 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
           button.setTextColor(negative == null ? ACCENT : 0xffffc8b4);
         }
       }
-      dialog.show();
-      dialog.getWindow().setLayout(min(px(380), root.getWidth() - px(40)), W);
+      try {
+        dialog.show();
+        dialog.getWindow().setLayout(min(px(380), max(px(120), root.getWidth() - px(40))), W);
+      } catch (WindowManager.BadTokenException closed) {
+        // The activity was closed while processing the input event.
+      }
     }
   }
 
@@ -855,10 +877,11 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
                                   try {
                                     choose(
                                         Store.place(
-                                            r.getString("name"),
-                                            r.getDouble("latitude"),
-                                            r.getDouble("longitude"),
-                                            false));
+                                                r.getString("name"),
+                                                r.getDouble("latitude"),
+                                                r.getDouble("longitude"),
+                                                false)
+                                            .put("country", r.optString("country_code")));
                                   } catch (Exception e) {
                                     toast(e.getMessage());
                                   }
@@ -1044,6 +1067,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
             JSONObject city =
                 Store.place(label.title().trim(), lat, lon, true)
                     .put("stamp", l.getTime())
+                    .put("country", label.country())
                     .put("detail", label.detail())
                     .put("approx", label.approximate())
                     .put("accuracy", l.hasAccuracy() ? Math.round(l.getAccuracy()) : -1);
@@ -1236,9 +1260,18 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     pick(g, "场景画质", "quality", new String[] {"高画质", "均衡", "省电", "静态"}, 1, this::theme);
     toggle(g, "传感器视差", "tilt", this::motion);
     toggle(g, "关闭贴屏雨雪", "noWindow", null);
-    slider(g, "动画强度", "motion", 70, 100, () -> scene.invalidate());
-    slider(g, "玻璃不透明度", "opacity", 48, 100, null);
-    slider(g, "模糊强度", "blur", 12, 35, null);
+    slider(
+        g,
+        "动画强度",
+        "motion",
+        70,
+        100,
+        () -> {
+          scene.invalidate();
+          updatePanels(scroll.getScrollY());
+        });
+    slider(g, "玻璃不透明度", "opacity", 48, 100, () -> updatePanels(scroll.getScrollY()));
+    slider(g, "模糊强度", "blur", 12, 35, () -> updatePanels(scroll.getScrollY()));
   }
 
   void dragHandle(View handle, View item) {
@@ -1309,6 +1342,18 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
 
   void diagnose() {
     base("diag", "网络诊断");
+    String report = LocalErrors.read(this);
+    if (!report.isEmpty()) {
+      Glass error = panel("上次异常 · 仅本机保存");
+      text(error, report, 12, WHITE).setTextIsSelectable(true);
+      action(
+          error,
+          "清除异常记录",
+          () -> {
+            deleteFile(LocalErrors.FILE);
+            diagnose();
+          });
+    }
     Glass g = panel("Open-Meteo    /    最近请求");
     for (String key : new String[] {"forecast", "air-quality", "search"})
       text(g, key + "   " + p.getString(key, "暂无记录"), 14, WHITE);
@@ -1347,7 +1392,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     logo.setImageResource(R.drawable.crystal);
     body.addView(logo, M, px(88));
     text(body, "乐游天气", 28, WHITE).setGravity(Gravity.CENTER);
-    text(body, "Leyo Weather   ·   v1.0.0", 15, WHITE).setGravity(Gravity.CENTER);
+    text(body, "Leyo Weather   ·   v1.0.1", 15, WHITE).setGravity(Gravity.CENTER);
     gap(body, 24);
     Glass g = panel("开发者");
     text(g, "By:Dons", 22, WHITE);
@@ -1373,8 +1418,9 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     text(
         g,
         "天气来自 Open-Meteo Best Match，当前天气由数值预报模型计算，与气象站直接观测有区别。空气质量由哥白尼大气监测服务（CAMS ENSEMBLE）和"
-            + " Open-Meteo 提供，采用美国空气质量指数标准。地名来自 GeoNames（离线中文地名节选，CC BY 4.0）和系统地理编码。数据按 CC BY 4.0"
-            + " 署名，已作翻译、单位转换和可视化。免费 API 仅供非商业使用。",
+            + " Open-Meteo 提供。中国大陆按 HJ 633—2026"
+            + " 分级，以相邻整点模型浓度的均值估算小时参考指数，非监测站实测。适用欧洲地区使用欧洲指数，其余地区显示美国标准并标明备用情况。地名来自"
+            + " GeoNames（离线中文地名节选，CC BY 4.0）和系统地理编码。数据按 CC BY 4.0 署名，已作翻译、单位转换和可视化。免费 API 仅供非商业使用。",
         15,
         WHITE);
     link(

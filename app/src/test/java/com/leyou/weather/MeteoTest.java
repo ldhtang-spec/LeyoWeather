@@ -7,6 +7,58 @@ import org.junit.Test;
 
 public class MeteoTest {
   @Test
+  public void scrollFadeIsContinuousAndReversible() {
+    assertEquals(0f, edgeAlpha(-10, 100), 0f);
+    assertEquals(.5f, edgeAlpha(50, 100), .0001f);
+    assertEquals(1f, edgeAlpha(130, 100), 0f);
+    for (int i = 1; i <= 100; i++) assertTrue(edgeAlpha(i, 100) >= edgeAlpha(i - 1, 100));
+  }
+
+  @Test
+  public void compactDistrict() {
+    assertEquals("东城区", Places.homeTitle("北京市 东城区"));
+    assertEquals("抚松县", Places.homeTitle("白山市抚松县"));
+    assertEquals("西湖区附近", Places.homeTitle("杭州市 西湖区附近"));
+    assertEquals("New York", Places.homeTitle("New York"));
+  }
+
+  @Test
+  public void regionUsesPlaceNotDevice() {
+    assertEquals(Air.Standard.CN, Air.regional("CN", "Asia/Shanghai"));
+    assertEquals(Air.Standard.CN, Air.regional("", "Asia/Urumqi"));
+    assertEquals(Air.Standard.EU, Air.regional("FR", "Europe/Paris"));
+    assertEquals(Air.Standard.US, Air.regional("US", "America/Chicago"));
+    assertEquals(Air.Standard.REFERENCE, Air.regional("JP", "Asia/Tokyo"));
+    assertEquals(Air.Standard.REFERENCE, Air.regional("HK", "Asia/Hong_Kong"));
+  }
+
+  @Test
+  public void hj633_2026_hourly() {
+    assertEquals(50, Air.subIndex(0, 35));
+    assertEquals(100, Air.subIndex(0, 60));
+    assertEquals(101, Air.subIndex(0, 61));
+    assertEquals(150, Air.subIndex(0, 115));
+    assertEquals(100, Air.subIndex(1, 120));
+    assertEquals(50, Air.subIndex(2, 160));
+    assertEquals(100, Air.subIndex(3, 200));
+    assertEquals(200, Air.subIndex(4, 920));
+    assertEquals(50, Air.subIndex(5, 5000));
+    assertEquals(100, Air.subIndex(0, 60.5));
+    assertEquals(-1, Air.chinese(new double[] {Double.NaN, 25, 5, 5, 5, 500}));
+    assertEquals(150, Air.chinese(new double[] {115, 25, Double.NaN, 5, 5, 500}));
+    assertEquals("中度污染", Air.grade(Air.Standard.CN, 159));
+    assertEquals("不健康", Air.grade(Air.Standard.US, 159));
+  }
+
+  @Test
+  public void matchingWardrobeDetails() {
+    assertTrue(accessories(false, 6).contains("冬靴"));
+    assertTrue(accessories(true, 2).contains("遮阳帽"));
+    assertFalse(accessories(true, 2).contains("短裤"));
+    assertTrue(accessories(false, 2).contains("短裤"));
+  }
+
+  @Test
   public void lunarLabels() {
     assertEquals("正月初一", lunarDate(1, 1, false));
     assertEquals("闰六月初十", lunarDate(6, 10, true));
@@ -15,6 +67,7 @@ public class MeteoTest {
     assertEquals("冬月二十九日", lunarDate(11, 29, false));
     assertEquals("腊月三十日", lunarDate(12, 30, false));
   }
+
   @Test
   public void seasonalClothing() {
     assertEquals(0, wardrobe(4, false, 17, false, 8));

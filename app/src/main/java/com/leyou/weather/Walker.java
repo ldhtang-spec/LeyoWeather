@@ -12,6 +12,7 @@ final class Walker {
   final int coat, pants, shoes, skin = 0xffffc097, hair = 0xff372831, trim = 0xfffff4d0;
   final boolean umbrella, cold, frost, hot, windy;
   final String outfit;
+  final boolean fixed;
   final long born = android.os.SystemClock.uptimeMillis();
 
   static final String[][] styles = {
@@ -37,7 +38,9 @@ final class Walker {
             ? 0
             : wardrobe(
                 f.time.getMonthValue(), f.raw.optDouble("latitude") < 0, t, snow(f.code), wind);
-    style = look == 0 ? auto * 2 + (f == null ? 0 : f.time.getDayOfYear() % 2) : look - 1;
+    int recommended = auto * 2 + (f == null ? 0 : f.time.getDayOfYear() % 2);
+    fixed = look > 0 && look <= 8;
+    style = fixed ? look - 1 : recommended;
     season = style / 2;
     alternate = style % 2 == 1;
     styleName = styles[gender][style];
@@ -55,9 +58,8 @@ final class Walker {
     pants = hot ? 0xff207f91 : style == 1 || style == 5 ? 0xff523a4f : 0xff223453;
     shoes = cold ? 0xff673933 : 0xfffdf3da;
     outfit =
-        (t < 0
-                ? "厚羽绒服、针织帽、围巾和防滑冬靴"
-                : t < 10 ? "保暖夹克、长裤和短靴" : t >= 26 ? "透气短袖、短裤和遮阳帽" : t < 18 ? "长袖外套和长裤" : "轻薄长袖和长裤")
+        styles[gender][recommended]
+            + Meteo.accessories(female, recommended)
             + (f == null
                 ? ""
                 : umbrella
