@@ -1475,7 +1475,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     logo.setImageResource(R.drawable.crystal);
     body.addView(logo, M, px(88));
     text(body, "乐游天气", 28, WHITE).setGravity(Gravity.CENTER);
-    text(body, "Leyo Weather   ·   v1.0.7", 15, WHITE).setGravity(Gravity.CENTER);
+    text(body, "Leyo Weather   ·   v1.0.8", 15, WHITE).setGravity(Gravity.CENTER);
     gap(body, 24);
     Glass g = panel("开发者");
     text(g, "By:Dons", 22, WHITE);
@@ -1539,12 +1539,27 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
   void widgets() {
     boolean returning = page.equals("widgetDetail");
     base("sub", "小组件中心");
-    Glass g = panel("点名称设置同款主题，点编号单独编辑");
+    Glass g = panel("");
     for (int k = 0; k < Widgets.types.length; k++) {
       int j = k;
-      link(g, Widgets.names[k], () -> custom(j, Widgets.defaults[j]));
-      for (int id : Widgets.ids(this, k))
-        link(g, "编辑 " + Widgets.names[k] + " #" + id, () -> custom(j, id));
+      link(
+          g,
+          Widgets.names[k],
+          () -> {
+            int[] ids = Widgets.ids(this, j);
+            if (ids.length < 2) {
+              custom(j, ids.length == 0 ? Widgets.defaults[j] : ids[0]);
+              return;
+            }
+            java.util.Arrays.sort(ids);
+            String[] options = new String[ids.length + 1];
+            options[0] = "全部同款";
+            for (int i = 0; i < ids.length; i++) options[i + 1] = "桌面组件 " + (i + 1);
+            new GlassPrompt()
+                .setTitle(Widgets.names[j])
+                .setItems(options, (d, i) -> custom(j, i == 0 ? Widgets.defaults[j] : ids[i - 1]))
+                .show();
+          });
     }
     if (returning) {
       ScrollView target = scroll;
@@ -1558,9 +1573,12 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     super.onActivityResult(request, result, data);
     if (request == 33 && result == RESULT_OK && data != null && data.getData() != null) {
       try {
-        Frost.save(this, pictureId, data.getData());
+        int[] ids = Widgets.ids(this, pictureType);
+        int target =
+            ids.length == 1 && ids[0] == pictureId ? Widgets.defaults[pictureType] : pictureId;
+        Frost.save(this, target, data.getData());
+        Widgets.changed(this, pictureType, target, "picture");
         custom(pictureType, pictureId);
-        if (pictureId >= 0) Widgets.update(this, pictureType, pictureId);
       } catch (Exception e) {
         toast(e.getMessage());
       }
@@ -1584,22 +1602,30 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
         () -> {
           box.removeAllViews();
           box.addView(Widgets.views(this, k, id, w, h).apply(this, box));
-          if (id >= 0) Widgets.update(this, k, id);
         };
     update.run();
     gap(body, 12);
-    Glass g = panel(id < 0 ? "主题同步到桌面和新添加的同款组件" : "仅编辑 #" + id + " · 自动保存");
+    Glass g = panel("");
     int mode = Widgets.themeMode(p, k, id);
-    Runnable themeChanged =
-        () -> {
-          if (id < 0) {
-            int count = Widgets.applyTypeTheme(this, k);
-            toast(
-                count == 0 ? "已设为此款小组件的默认主题" : "已更新桌面上的 " + count + " 个" + Widgets.names[k] + "组件");
-          }
-          custom(k, id);
-        };
-    pick(g, "小组件主题", key + "thememode", new String[] {"跟随应用", "跟随系统", "自定义"}, mode, themeChanged);
+    java.util.function.Function<String, Runnable> rebuild =
+        field ->
+            () -> {
+              Widgets.changed(this, k, id, field);
+              custom(k, id);
+            };
+    java.util.function.Function<String, Runnable> redraw =
+        field ->
+            () -> {
+              Widgets.changed(this, k, id, field);
+              update.run();
+            };
+    pick(
+        g,
+        "小组件主题",
+        key + "thememode",
+        new String[] {"跟随应用", "跟随系统", "自定义"},
+        mode,
+        rebuild.apply("thememode"));
     if (mode == WIDGET_SYSTEM)
       text(g, Build.VERSION.SDK_INT >= 31 ? "使用系统动态配色，随系统切换明暗。" : "当前系统使用浅色和深色备用配色。", 13, SOFT);
     if (mode == WIDGET_CUSTOM) {
@@ -1609,22 +1635,31 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
           key + "color",
           new String[] {"深海", "墨黑", "丁香", "松绿", "冰白"},
           Widgets.colorChoice(p, k, id, "color"),
-          themeChanged);
+          rebuild.apply("color"));
       pick(
           g,
           "文字",
           key + "ink",
           new String[] {"白", "蓝", "金", "黑"},
           Widgets.colorChoice(p, k, id, "ink"),
-          themeChanged);
+          rebuild.apply("ink"));
     }
-    if (id < 0) text(g, "下方外观调整仅用于预览，桌面外观请按编号编辑。", 13, SOFT);
-    slider(g, "不透明度", key + "alpha", 65, 100, update);
-    slider(g, "边框", key + "edge", 1, 6, update);
-    slider(g, "圆角", key + "radius", 28, 100, update);
-    slider(g, "高光", key + "shine", 35, 100, update);
-    slider(g, "字体", key + "font", 10, 18, update);
-    if (k == 1 || k == 2) toggle(g, "紧凑布局", key + "compact", update);
+
+    slider(
+        g, "不透明度", key + "alpha", Widgets.style(p, k, id, "alpha", 65), 100, redraw.apply("alpha"));
+    slider(g, "边框", key + "edge", Widgets.style(p, k, id, "edge", 1), 6, redraw.apply("edge"));
+    slider(
+        g,
+        "圆角",
+        key + "radius",
+        Widgets.style(p, k, id, "radius", 28),
+        100,
+        redraw.apply("radius"));
+    slider(
+        g, "高光", key + "shine", Widgets.style(p, k, id, "shine", 35), 100, redraw.apply("shine"));
+    slider(g, "字体", key + "font", Widgets.style(p, k, id, "font", 10), 18, redraw.apply("font"));
+    if (k == 1 || k == 2)
+      toggle(g, "紧凑布局", key + "compact", Widgets.compact(p, k, id), redraw.apply("compact"));
     link(
         g,
         "选择本地图片制作磨砂背景",
@@ -1637,16 +1672,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
                   .setType("image/*"),
               33);
         });
-    action(
-        g,
-        "恢复默认",
-        () -> {
-          Frost.file(this, id).delete();
-          SharedPreferences.Editor ed = p.edit();
-          for (String s : p.getAll().keySet()) if (s.matches(key + "[a-z]+")) ed.remove(s);
-          ed.apply();
-          themeChanged.run();
-        });
+    action(g, "恢复默认", rebuild.apply("reset"));
     action(g, "返回小组件中心", this::widgets);
   }
 

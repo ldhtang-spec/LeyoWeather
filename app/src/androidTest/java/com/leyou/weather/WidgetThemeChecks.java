@@ -65,6 +65,28 @@ public final class WidgetThemeChecks extends Instrumentation {
         check(context, k, id, R.layout.widget);
         test.edit().remove(key).apply();
         check(context, k, id, R.layout.widget_dynamic);
+        String local = "w" + id, shared = "w" + Widgets.defaults[k];
+        test.edit()
+            .putInt(shared + "alpha", 42)
+            .putBoolean(shared + "compact", true)
+            .putInt(local + "alpha", 90)
+            .putInt(local + "edge", 5)
+            .putInt(local + "0edge", 3)
+            .apply();
+        if (Widgets.style(test, k, id, "alpha", 65) != 90) throw new AssertionError("local alpha");
+        SharedPreferences.Editor edit = test.edit();
+        Widgets.clearOverride(test, edit, id, "alpha");
+        edit.apply();
+        if (Widgets.style(test, k, id, "alpha", 65) != 42
+            || !Widgets.compact(test, k, id)
+            || Widgets.style(test, k, id, "edge", 1) != 5)
+          throw new AssertionError("style inheritance");
+        check(context, k, id, R.layout.widget_dynamic);
+        edit = test.edit();
+        Widgets.clearOverride(test, edit, id, "reset");
+        edit.apply();
+        if (test.contains(local + "edge") || !test.contains(local + "0edge"))
+          throw new AssertionError("reset scope");
       }
     } finally {
       Store.instance = old;

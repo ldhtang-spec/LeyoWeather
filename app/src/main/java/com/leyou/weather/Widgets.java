@@ -106,21 +106,56 @@ public class Widgets extends AppWidgetProvider {
     return p.getInt("w" + id + property, p.getInt("w" + defaults[k] + property, 0));
   }
 
-  // An explicit choice on the type page applies to existing and future widgets.
-  // Numbered edits remain local and are never overwritten by a routine refresh.
-  static synchronized int applyTypeTheme(Context c, int k) {
-    int[] installed = ids(c, k);
+  static int style(SharedPreferences p, int k, int id, String field, int fallback) {
+    return p.getInt("w" + id + field, p.getInt("w" + defaults[k] + field, fallback));
+  }
+
+  static boolean compact(SharedPreferences p, int k, int id) {
+    return p.getBoolean("w" + id + "compact", p.getBoolean("w" + defaults[k] + "compact", false));
+  }
+
+  static void clearOverride(
+      SharedPreferences p, SharedPreferences.Editor edit, int id, String field) {
+    String key = "w" + id;
+    if (field.equals("reset")) {
+      for (String s : p.getAll().keySet()) if (s.matches(key + "[a-z]+")) edit.remove(s);
+    } else {
+      edit.remove(key + field);
+      if (field.equals("thememode")) edit.remove(key + "apptheme");
+    }
+  }
+
+  private static final Handler refreshHandler = new Handler(Looper.getMainLooper());
+  private static Runnable pendingRefresh;
+
+  // Called on the UI thread after saving a control. Coalesce slider events across pages.
+  static void changed(Context context, int k, int id, String field) {
+    Context c = context.getApplicationContext();
     SharedPreferences p = Store.get(c).p;
+    int[] installed = ids(c, k);
+    int shared = defaults[k];
+    boolean single = installed.length == 1 && installed[0] == id;
+    boolean reset = field.equals("reset");
     SharedPreferences.Editor edit = p.edit();
-    int mode = themeMode(p, k, defaults[k]);
-    for (int id : installed) {
-      String key = "w" + id;
-      edit.remove(key + "thememode").remove(key + "apptheme");
-      if (mode == WIDGET_CUSTOM) edit.remove(key + "ink").remove(key + "color");
+    if (single && !reset && !field.equals("picture")) {
+      String target = "w" + shared + field;
+      if (field.equals("compact")) edit.putBoolean(target, compact(p, k, id));
+      else edit.putInt(target, style(p, k, id, field, 0));
+    }
+    if (reset && (single || id < 0)) {
+      clearOverride(p, edit, shared, field);
+      Frost.file(c, shared).delete();
+    }
+    if (id < 0 || (single && !field.equals("picture")) || reset) {
+      for (int actual : id < 0 ? installed : new int[] {id}) {
+        clearOverride(p, edit, actual, field);
+        if (reset || field.equals("picture")) Frost.file(c, actual).delete();
+      }
     }
     edit.apply();
-    for (int id : installed) update(c, k, id);
-    return installed.length;
+    if (pendingRefresh != null) refreshHandler.removeCallbacks(pendingRefresh);
+    pendingRefresh = () -> Store.pool.execute(() -> all(c));
+    refreshHandler.postDelayed(pendingRefresh, 100);
   }
 
   // Keep system colors as resource references for the launcher. A flattened bitmap
@@ -144,7 +179,7 @@ public class Widgets extends AppWidgetProvider {
       Map<Integer, Bitmap> dynamic) {
     Store s = Store.get(ctx);
     SharedPreferences p = s.p;
-    String key = "w" + id;
+    int photo = Frost.file(ctx, id).exists() ? id : defaults[k];
     float w = max(48, width), h = max(40, height);
     int scale = dynamic != null && w * h > 60000 ? 1 : 2;
     Bitmap b = Bitmap.createBitmap((int) w * scale, (int) h * scale, Bitmap.Config.ARGB_8888);
@@ -152,14 +187,20 @@ public class Widgets extends AppWidgetProvider {
     c.scale(scale, scale);
     Canvas chart = dynamic == null ? c : layer(dynamic, R.id.widget_marks, (int) w, (int) h, scale);
     Paint a = new Paint(3);
-    float radius = p.getInt(key + "radius", 28), opacity = p.getInt(key + "alpha", 65) / 100f;
+    float radius = style(p, k, id, "radius", 28), opacity = style(p, k, id, "alpha", 65) / 100f;
     int bg = colors[colorChoice(p, k, id, "color")], ink = inks[colorChoice(p, k, id, "ink")];
-    int shine = p.getInt(key + "shine", 35);
+    int shine = style(p, k, id, "shine", 35);
     if (dynamic != null) {
-      boolean picture = Frost.file(ctx, id).exists();
+      boolean picture = Frost.file(ctx, photo).exists();
       if (picture)
         Frost.draw(
-            ctx, id, layer(dynamic, R.id.widget_photo, (int) w, (int) h, 1), w, h, radius, opacity);
+            ctx,
+            photo,
+            layer(dynamic, R.id.widget_photo, (int) w, (int) h, 1),
+            w,
+            h,
+            radius,
+            opacity);
       else dynamic.put(R.id.widget_photo, null);
       Canvas base = layer(dynamic, R.id.widget_base, (int) w, (int) h, 1);
       Canvas wash = layer(dynamic, R.id.widget_wash, (int) w, (int) h, 1);
@@ -192,12 +233,12 @@ public class Widgets extends AppWidgetProvider {
             };
       }
       a.setShader(new LinearGradient(0, 0, w, h, stops, null, Shader.TileMode.CLAMP));
-      Frost.draw(ctx, id, c, w, h, radius, opacity);
-      a.setAlpha((int) (opacity * (Frost.file(ctx, id).exists() ? 102 : 255)));
+      Frost.draw(ctx, photo, c, w, h, radius, opacity);
+      a.setAlpha((int) (opacity * (Frost.file(ctx, photo).exists() ? 102 : 255)));
       c.drawRoundRect(1, 1, w - 1, h - 1, radius, radius, a);
       a.setShader(null);
     }
-    int edge = p.getInt(key + "edge", 1);
+    int edge = style(p, k, id, "edge", 1);
     if (edge > 0 && opacity > 0) {
       a.setStyle(Paint.Style.STROKE);
       a.setStrokeWidth(edge * .65f);
@@ -209,8 +250,8 @@ public class Widgets extends AppWidgetProvider {
     String cid = s.active();
     Forecast f = s.cached(cid);
     JSONObject o = s.city(cid);
-    float font = (p.getInt(key + "font", 10) + 10) / 20f;
-    boolean compact = p.getBoolean(key + "compact", false);
+    float font = (style(p, k, id, "font", 10) + 10) / 20f;
+    boolean compact = compact(p, k, id);
     if (f == null) {
       label(c, a, cid.isEmpty() ? "点击选择城市" : "点击更新天气", w / 2, h / 2, min(14, h * .32f), w * .84f);
       return b;
@@ -324,7 +365,6 @@ public class Widgets extends AppWidgetProvider {
   static RemoteViews views(Context c, int k, int id, int w, int h) {
     Store s = Store.get(c);
     SharedPreferences p = s.p;
-    String key = "w" + id;
     boolean night = (c.getResources().getConfiguration().uiMode & 48) == 32;
     int mode = themeMode(p, k, id);
     int selection = widgetTheme(mode, p.getInt("theme", 0));
