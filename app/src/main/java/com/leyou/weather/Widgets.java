@@ -74,48 +74,86 @@ public class Widgets extends AppWidgetProvider {
         key + "thememode", p.getBoolean(key + "apptheme", true) ? WIDGET_APP : WIDGET_CUSTOM);
   }
 
-  static Bitmap render(Context ctx, int k, int id, int width, int height, boolean night) {
+  // Keep system colors as resource references for the launcher. A flattened bitmap
+  // cannot pick up a new wallpaper palette when the host reapplies RemoteViews.
+  static Canvas layer(Map<Integer, Bitmap> layers, int view, int w, int h, float scale) {
+    Bitmap bitmap =
+        Bitmap.createBitmap(Math.round(w * scale), Math.round(h * scale), Bitmap.Config.ARGB_8888);
+    layers.put(view, bitmap);
+    Canvas canvas = new Canvas(bitmap);
+    canvas.scale((float) bitmap.getWidth() / w, (float) bitmap.getHeight() / h);
+    return canvas;
+  }
+
+  static Bitmap render(
+      Context ctx,
+      int k,
+      int id,
+      int width,
+      int height,
+      boolean night,
+      Map<Integer, Bitmap> dynamic) {
     Store s = Store.get(ctx);
     SharedPreferences p = s.p;
     String key = "w" + id;
     float w = max(48, width), h = max(40, height);
-    Bitmap b = Bitmap.createBitmap((int) w * 2, (int) h * 2, Bitmap.Config.ARGB_8888);
+    int scale = dynamic != null && w * h > 60000 ? 1 : 2;
+    Bitmap b = Bitmap.createBitmap((int) w * scale, (int) h * scale, Bitmap.Config.ARGB_8888);
     Canvas c = new Canvas(b);
-    c.scale(2, 2);
+    c.scale(scale, scale);
+    Canvas chart = dynamic == null ? c : layer(dynamic, R.id.widget_marks, (int) w, (int) h, scale);
     Paint a = new Paint(3);
     float radius = p.getInt(key + "radius", 28), opacity = p.getInt(key + "alpha", 65) / 100f;
     int bg = colors[p.getInt(key + "color", 0)], ink = inks[p.getInt(key + "ink", 0)];
     int shine = p.getInt(key + "shine", 35);
-    int[] stops;
-    int selection = widgetTheme(themeMode(p, key), p.getInt("theme", 0));
-    if (selection >= 0) {
-      int theme = activeTheme(selection, night);
-      Scene.Palette palette = Scene.PALETTES[theme];
-      int base = palette.glass();
-      stops =
-          new int[] {
-            Scene.blend(palette.zenith(), palette.haze(), shine / 225f),
-            Scene.blend(base, palette.haze(), theme == 2 ? .18f : .34f),
-            Scene.blend(base, palette.lake(), .58f)
-          };
+    if (dynamic != null) {
+      boolean picture = Frost.file(ctx, id).exists();
+      if (picture)
+        Frost.draw(
+            ctx, id, layer(dynamic, R.id.widget_photo, (int) w, (int) h, 1), w, h, radius, opacity);
+      else dynamic.put(R.id.widget_photo, null);
+      Canvas base = layer(dynamic, R.id.widget_base, (int) w, (int) h, 1);
+      Canvas wash = layer(dynamic, R.id.widget_wash, (int) w, (int) h, 1);
+      a.setColor(Color.WHITE);
+      a.setAlpha(Math.round(opacity * (picture ? 135 : 255)));
+      base.drawRoundRect(1, 1, w - 1, h - 1, radius, radius, a);
+      a.setShader(new LinearGradient(0, 0, w, h, 0x12ffffff, 0xeaffffff, Shader.TileMode.CLAMP));
+      a.setAlpha(Math.round(opacity * (picture ? 100 : 170 + shine * .85f)));
+      wash.drawRoundRect(1, 1, w - 1, h - 1, radius, radius, a);
+      a.setShader(null);
       ink = Color.WHITE;
     } else {
-      stops =
-          new int[] {
-            Scene.blend(bg, Color.WHITE, shine / 100f), bg, Scene.blend(bg, Color.WHITE, .08f)
-          };
+      int[] stops;
+      int selection = widgetTheme(themeMode(p, key), p.getInt("theme", 0));
+      if (selection >= 0) {
+        int theme = activeTheme(selection, night);
+        Scene.Palette palette = Scene.PALETTES[theme];
+        int base = palette.glass();
+        stops =
+            new int[] {
+              Scene.blend(palette.zenith(), palette.haze(), shine / 225f),
+              Scene.blend(base, palette.haze(), theme == 2 ? .18f : .34f),
+              Scene.blend(base, palette.lake(), .58f)
+            };
+        ink = Color.WHITE;
+      } else {
+        stops =
+            new int[] {
+              Scene.blend(bg, Color.WHITE, shine / 100f), bg, Scene.blend(bg, Color.WHITE, .08f)
+            };
+      }
+      a.setShader(new LinearGradient(0, 0, w, h, stops, null, Shader.TileMode.CLAMP));
+      Frost.draw(ctx, id, c, w, h, radius, opacity);
+      a.setAlpha((int) (opacity * (Frost.file(ctx, id).exists() ? 102 : 255)));
+      c.drawRoundRect(1, 1, w - 1, h - 1, radius, radius, a);
+      a.setShader(null);
     }
-    a.setShader(new LinearGradient(0, 0, w, h, stops, null, Shader.TileMode.CLAMP));
-    Frost.draw(ctx, id, c, w, h, radius, opacity);
-    a.setAlpha((int) (opacity * (Frost.file(ctx, id).exists() ? 102 : 255)));
-    c.drawRoundRect(1, 1, w - 1, h - 1, radius, radius, a);
-    a.setShader(null);
     int edge = p.getInt(key + "edge", 1);
     if (edge > 0 && opacity > 0) {
       a.setStyle(Paint.Style.STROKE);
       a.setStrokeWidth(edge * .65f);
       a.setColor(0x88ffffff);
-      c.drawRoundRect(1, 1, w - 1, h - 1, radius, radius, a);
+      chart.drawRoundRect(1, 1, w - 1, h - 1, radius, radius, a);
     }
     a.setColor(ink);
     a.setStyle(Paint.Style.FILL);
@@ -149,10 +187,10 @@ public class Widgets extends AppWidgetProvider {
       a.setStyle(Paint.Style.STROKE);
       a.setStrokeWidth(5);
       a.setColor(0x44ffffff);
-      c.drawCircle(w / 2, h * .46f, r, a);
+      chart.drawCircle(w / 2, h * .46f, r, a);
       if (air.index >= 0) {
         a.setColor(air.poor() ? 0xffffb875 : 0xff87e3bc);
-        c.drawArc(
+        chart.drawArc(
             w / 2 - r,
             h * .46f - r,
             w / 2 + r,
@@ -172,13 +210,13 @@ public class Widgets extends AppWidgetProvider {
           22 * font,
           w * .5f);
       label(c, a, air.grade, w / 2, h * .58f, 11, w * .5f);
-      label(c, a, air.label, w / 2, h * .74f, 10, w * .8f);
+      if (!air.label.isEmpty()) label(c, a, air.label, w / 2, h * .74f, 10, w * .8f);
       if (f.stale()) label(c, a, "数据已过期", w / 2, h * .9f, 10, w * .9f);
       return b;
     }
     if (k == 0 || k == 3) {
       float span = k == 0 ? w * .58f : w;
-      Plot.icon(c, a, span * .21f, h * .5f, min(span * .138f, h * .27f), f.code, day);
+      Plot.icon(chart, a, span * .21f, h * .5f, min(span * .138f, h * .27f), f.code, day);
       a.setColor(ink);
       label(c, a, t, span * .65f, h * .325f, min(h * .43f, 30) * font, span * .54f);
       label(c, a, condition, span * .65f, h * .725f, min(h * .23f, 14) * font, span * .62f);
@@ -211,7 +249,7 @@ public class Widgets extends AppWidgetProvider {
       if (k == 1) {
         label(c, a, num(f.hour("precipitation_probability", i)) + "%", x, h * .52f, 11, w / count);
         Plot.icon(
-            c,
+            chart,
             a,
             x,
             h * .69f,
@@ -225,8 +263,8 @@ public class Widgets extends AppWidgetProvider {
         float y = h * (.56f - .13f * (float) tanh((hi - f.day("temperature_2m_max", 0)) / 6));
         label(c, a, Forecast.at(f.d, "time", j).substring(5), x, h * .32f, 11, w / count);
         a.setStrokeWidth(2);
-        if (j > 0) c.drawLine(x - w / count, last, x, y, a);
-        c.drawCircle(x, y, 2.6f, a);
+        if (j > 0) chart.drawLine(x - w / count, last, x, y, a);
+        chart.drawCircle(x, y, 2.6f, a);
         last = y;
         label(c, a, temp(hi, fahr), x, h * .81f, 13 * font, w / count);
       }
@@ -235,20 +273,28 @@ public class Widgets extends AppWidgetProvider {
   }
 
   static RemoteViews views(Context c, int k, int id, int w, int h) {
-    RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget);
     Store s = Store.get(c);
     SharedPreferences p = s.p;
     String key = "w" + id;
     boolean night = (c.getResources().getConfiguration().uiMode & 48) == 32;
-    int selection = widgetTheme(themeMode(p, key), p.getInt("theme", 0));
-    if (selection == 4 && Build.VERSION.SDK_INT >= 31) {
+    int mode = themeMode(p, key);
+    int selection = widgetTheme(mode, p.getInt("theme", 0));
+    RemoteViews v =
+        new RemoteViews(
+            c.getPackageName(), mode == WIDGET_SYSTEM ? R.layout.widget_dynamic : R.layout.widget);
+    if (mode == WIDGET_SYSTEM) {
+      Map<Integer, Bitmap> layers = new HashMap<>();
+      layers.put(R.id.art, render(c, k, id, w, h, night, layers));
+      for (Map.Entry<Integer, Bitmap> layer : layers.entrySet())
+        v.setImageViewBitmap(layer.getKey(), layer.getValue());
+    } else if (selection == 4 && Build.VERSION.SDK_INT >= 31) {
       v.setIcon(
           R.id.art,
           "setImageIcon",
-          android.graphics.drawable.Icon.createWithBitmap(render(c, k, id, w, h, false)),
-          android.graphics.drawable.Icon.createWithBitmap(render(c, k, id, w, h, true)));
+          android.graphics.drawable.Icon.createWithBitmap(render(c, k, id, w, h, false, null)),
+          android.graphics.drawable.Icon.createWithBitmap(render(c, k, id, w, h, true, null)));
     } else {
-      v.setImageViewBitmap(R.id.art, render(c, k, id, w, h, night));
+      v.setImageViewBitmap(R.id.art, render(c, k, id, w, h, night, null));
     }
     v.setOnClickPendingIntent(
         R.id.root,

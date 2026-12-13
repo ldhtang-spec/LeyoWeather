@@ -110,7 +110,7 @@ final class Air {
     JSONObject source = f.raw.optJSONObject("air");
     label =
         switch (standard) {
-          case CN -> "中国标准参考值";
+          case CN -> "";
           case EU -> "欧洲空气指数";
           case US -> "美国标准";
           case REFERENCE -> "美国标准（备用）";

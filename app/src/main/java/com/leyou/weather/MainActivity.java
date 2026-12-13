@@ -637,7 +637,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
       LinearLayout summary = row(g);
       text(summary, index < 0 ? "—" : String.valueOf(index), 32, WHITE);
       text(summary, "   " + regional.grade, 19, WHITE);
-      text(g, regional.label, 14, ACCENT);
+      if (!regional.label.isEmpty()) text(g, regional.label, 14, ACCENT);
       if (regional.standard == Air.Standard.CN)
         text(g, "按 HJ 633—2026 分级 · 逐小时模型浓度推算，非官方实测", 12, SOFT);
       if (regional.levels == null) {
@@ -1475,7 +1475,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     logo.setImageResource(R.drawable.crystal);
     body.addView(logo, M, px(88));
     text(body, "乐游天气", 28, WHITE).setGravity(Gravity.CENTER);
-    text(body, "Leyo Weather   ·   v1.0.5", 15, WHITE).setGravity(Gravity.CENTER);
+    text(body, "Leyo Weather   ·   v1.0.6", 15, WHITE).setGravity(Gravity.CENTER);
     gap(body, 24);
     Glass g = panel("开发者");
     text(g, "By:Dons", 22, WHITE);
@@ -1597,7 +1597,8 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
         new String[] {"跟随应用", "跟随系统", "自定义"},
         mode,
         () -> custom(k, id));
-    if (mode == WIDGET_SYSTEM) text(g, "随系统切换浅色和深色，独立于应用主题。", 13, SOFT);
+    if (mode == WIDGET_SYSTEM)
+      text(g, Build.VERSION.SDK_INT >= 31 ? "使用系统动态配色，随系统切换明暗。" : "当前系统使用浅色和深色备用配色。", 13, SOFT);
     if (mode == WIDGET_CUSTOM) {
       pick(
           g,
