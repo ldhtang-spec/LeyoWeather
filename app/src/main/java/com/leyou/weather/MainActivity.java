@@ -98,10 +98,16 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
             new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 new int[] {0x52ffffff, 0x142e85b5, 0x2458c4fc, 0x4abcefff});
-        capsule.setCornerRadius(px(26));
+        capsule.setCornerRadius(px(19));
         capsule.setStroke(Math.max(1, px(1)), 0x85e1f7ff);
         capsule.setAlpha((int) (255 * lens));
-        t.setBackground(capsule);
+        // Keep the full 48 dp touch target and inset only the visible capsule.
+        int side =
+            g instanceof LinearLayout row && row.getOrientation() == LinearLayout.HORIZONTAL
+                ? px(4)
+                : 0;
+        t.setBackground(new InsetDrawable(capsule, side, px(5), side, px(5)));
+        t.setPadding(px(10) + side, px(8), px(10) + side, px(8));
       }
     }
     t.setOnClickListener(v -> r.run());
@@ -1022,6 +1028,8 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
       favorites.addView(group, M, W);
       LinearLayout l = row(group);
       TextView name = action(l, x.optString("title"), () -> choose(x));
+      name.setMaxLines(1);
+      name.setEllipsize(android.text.TextUtils.TruncateAt.END);
       name.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
       name.setTextColor(id.equals(db.active()) ? ACCENT : WHITE);
       if (id.equals(db.active())) {
@@ -1031,7 +1039,8 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
         marker.setSize(px(7), px(7));
         name.setCompoundDrawablesRelativeWithIntrinsicBounds(marker, null, null, null);
         name.setCompoundDrawablePadding(px(9));
-      } else name.setPaddingRelative(px(25), px(6), px(9), px(6));
+        name.setPaddingRelative(px(14), px(8), px(12), px(8));
+      } else name.setPaddingRelative(px(30), px(8), px(12), px(8));
       weight(name);
       if (arr.length() > 1) dragHandle(name, group);
       action(
@@ -1068,7 +1077,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
                         .format(new Date(x.optLong("stamp"))),
                 12,
                 SOFT)
-            .setPaddingRelative(px(25), 0, 0, px(8));
+            .setPaddingRelative(px(30), 0, 0, px(6));
     }
   }
 
@@ -1456,7 +1465,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     logo.setImageResource(R.drawable.crystal);
     body.addView(logo, M, px(88));
     text(body, "乐游天气", 28, WHITE).setGravity(Gravity.CENTER);
-    text(body, "Leyo Weather   ·   v1.0.2", 15, WHITE).setGravity(Gravity.CENTER);
+    text(body, "Leyo Weather   ·   v1.0.3", 15, WHITE).setGravity(Gravity.CENTER);
     gap(body, 24);
     Glass g = panel("开发者");
     text(g, "By:Dons", 22, WHITE);
