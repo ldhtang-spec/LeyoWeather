@@ -176,21 +176,40 @@ public class Widgets extends AppWidgetProvider {
     Store s = Store.get(ctx);
     SharedPreferences p = s.p;
     float w = max(48, width), h = max(40, height);
-    // Keep RemoteViews parcel safely under Binder limits so launchers persist widgets across
-    // process termination (e.g. swiping app from Recents).
-    int scale = dynamic != null && w * h > 18000 ? 1 : 2;
-    Bitmap b = Bitmap.createBitmap((int) w * scale, (int) h * scale, Bitmap.Config.ARGB_8888);
+    float area = w * h;
+    // Budget pixels per layer so text (art) stays razor-sharp (up to 2.5x) while keeping the
+    // total RemoteViews Binder parcel safely under Android's 1 MB limit across all screen sizes.
+    float textScale = dynamic == null ? 2f : min(2.5f, (float) sqrt(105000f / area));
+    float markScale = dynamic == null ? 2f : min(1.5f, (float) sqrt(30000f / area));
+    boolean hasIcons = k == 0 || k == 1 || k == 3;
+    float iconScale = dynamic == null ? 2f : min(1.8f, (float) sqrt(45000f / area));
+    float bgScale = .4f;
+
+    Bitmap b =
+        Bitmap.createBitmap(
+            max(1, Math.round(w * textScale)),
+            max(1, Math.round(h * textScale)),
+            Bitmap.Config.ARGB_8888);
     Canvas c = new Canvas(b);
-    c.scale(scale, scale);
-    Canvas chart = dynamic == null ? c : layer(dynamic, R.id.widget_marks, (int) w, (int) h, scale);
-    Canvas icons = dynamic == null ? c : layer(dynamic, R.id.widget_icons, (int) w, (int) h, scale);
-    Paint a = new Paint(3);
+    c.scale(b.getWidth() / w, b.getHeight() / h);
+    Canvas chart = dynamic == null ? c : layer(dynamic, R.id.widget_marks, (int) w, (int) h, markScale);
+    Canvas icons =
+        dynamic == null
+            ? c
+            : hasIcons ? layer(dynamic, R.id.widget_icons, (int) w, (int) h, iconScale) : null;
+    if (dynamic != null && !hasIcons) dynamic.put(R.id.widget_icons, null);
+    Paint a =
+        new Paint(
+            Paint.ANTI_ALIAS_FLAG
+                | Paint.FILTER_BITMAP_FLAG
+                | Paint.SUBPIXEL_TEXT_FLAG
+                | Paint.LINEAR_TEXT_FLAG);
     float radius = style(p, k, id, "radius", 28), opacity = style(p, k, id, "alpha", 65) / 100f;
     int bg = colors[colorChoice(p, k, id, "color")], ink = inks[colorChoice(p, k, id, "ink")];
     int shine = style(p, k, id, "shine", 35);
     if (dynamic != null) {
-      Canvas base = layer(dynamic, R.id.widget_base, (int) w, (int) h, 1);
-      Canvas wash = layer(dynamic, R.id.widget_wash, (int) w, (int) h, 1);
+      Canvas base = layer(dynamic, R.id.widget_base, (int) w, (int) h, bgScale);
+      Canvas wash = layer(dynamic, R.id.widget_wash, (int) w, (int) h, bgScale);
       a.setColor(Color.WHITE);
       a.setAlpha(Math.round(opacity * 255));
       base.drawRoundRect(1, 1, w - 1, h - 1, radius, radius, a);
