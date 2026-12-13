@@ -7,9 +7,9 @@ import android.content.Context;
 import android.graphics.*;
 
 /**
- * Editorial painterly human traveller with genuine 4-frame walk-in sprite animation, smooth
- * cross-fade into seasonal or real hand-held umbrella portrait, subtle breeze shimmer, and 1:1
- * portrait-matched outfit advice.
+ * Editorial painterly human traveller with per-season matched 4-frame walk-in sprite cycles
+ * (smoothly inter-frame blended for fluid motion), real hand-held umbrella portraits on rainy
+ * days, and strict 1:1 outfit consistency between walking and standing states.
  */
 final class Walker {
   private static final int[][] SPRITES = {
@@ -17,9 +17,20 @@ final class Walker {
     {R.drawable.char_f_0, R.drawable.char_f_1, R.drawable.char_f_2, R.drawable.char_f_3}
   };
   private static final int[] RAIN_SPRITES = {R.drawable.char_m_rain, R.drawable.char_f_rain};
-  private static final int[][] WALK_FRAMES = {
-    {R.drawable.walk_m_0, R.drawable.walk_m_1, R.drawable.walk_m_2, R.drawable.walk_m_3},
-    {R.drawable.walk_f_0, R.drawable.walk_f_1, R.drawable.walk_f_2, R.drawable.walk_f_3}
+  // Exact per-season matched walk cycles (null falls back to clean depth-fade so outfits never clash)
+  private static final int[][][] WALK_FRAMES = {
+    {
+      null,
+      null,
+      {R.drawable.walk_m_0, R.drawable.walk_m_1, R.drawable.walk_m_2, R.drawable.walk_m_3},
+      {R.drawable.walk_m3_0, R.drawable.walk_m3_1, R.drawable.walk_m3_2, R.drawable.walk_m3_3}
+    },
+    {
+      {R.drawable.walk_f0_0, R.drawable.walk_f0_1, R.drawable.walk_f0_2, R.drawable.walk_f0_3},
+      null,
+      {R.drawable.walk_f_0, R.drawable.walk_f_1, R.drawable.walk_f_2, R.drawable.walk_f_3},
+      {R.drawable.walk_f3_0, R.drawable.walk_f3_1, R.drawable.walk_f3_2, R.drawable.walk_f3_3}
+    }
   };
   private static final String[][] PORTRAIT_OUTFITS = {
     {
@@ -42,7 +53,7 @@ final class Walker {
 
   private static int cachedIdleRes;
   private static Bitmap cachedIdle;
-  private static int cachedWalkGender = -1;
+  private static int cachedWalkKey = -1;
   private static Bitmap[] cachedWalk;
 
   final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -75,11 +86,14 @@ final class Walker {
     return bmp;
   }
 
-  private static synchronized Bitmap[] loadWalk(Context ctx, int g) {
-    if (cachedWalkGender == g && cachedWalk != null) return cachedWalk;
+  private static synchronized Bitmap[] loadWalk(Context ctx, int g, int walkSeason) {
+    int[] res = WALK_FRAMES[g][walkSeason];
+    if (res == null) return null;
+    int key = g * 10 + walkSeason;
+    if (cachedWalkKey == key && cachedWalk != null) return cachedWalk;
     Bitmap[] frames = new Bitmap[4];
-    for (int i = 0; i < 4; i++) frames[i] = decode(ctx, WALK_FRAMES[g][i]);
-    cachedWalkGender = g;
+    for (int i = 0; i < 4; i++) frames[i] = decode(ctx, res[i]);
+    cachedWalkKey = key;
     cachedWalk = frames;
     return frames;
   }
@@ -96,9 +110,11 @@ final class Walker {
     windy = wind >= 25;
     umbrella = (f.code >= 51 || f.n("precipitation") > 0) && !snow(f.code) && f.code < 95;
 
+    // Rain portraits wear the autumn coat, so match walk-in to autumn coat when raining
+    int walkSeason = umbrella ? 2 : season;
     int idleRes = umbrella ? RAIN_SPRITES[g] : SPRITES[g][season];
     idleSprite = loadIdle(ctx, idleRes);
-    walkSprites = loadWalk(ctx, g);
+    walkSprites = loadWalk(ctx, g, walkSeason);
 
     String advice = umbrella ? RAIN_OUTFITS[g] : PORTRAIT_OUTFITS[g][season];
     double low = feels;
@@ -122,15 +138,25 @@ final class Walker {
     if (idleSprite == null || idleSprite.isRecycled()) return;
     float age =
         still || speed == 0 ? 10f : (android.os.SystemClock.uptimeMillis() - born) * .001f * speed;
-    float walkDur = 1.85f;
-    float u = min(1f, age / walkDur);
-    float ease = 1f - (1f - u) * (1f - u) * (1f - u);
-    // Smooth cross-fade from final walk frame to standing/umbrella portrait over 1.60s..2.05s
-    float settle = max(0f, min(1f, (age - 1.60f) / .45f));
-
+    boolean hasWalk = walkSprites != null && !still && speed > 0;
     float baseH = min(w * .52f, h * .245f);
-    float cx = w * (1.10f - .31f * ease);
-    float footY = h * .562f;
+    float cx, footY, settle, shadowAlpha;
+
+    if (hasWalk) {
+      float u = min(1f, age / 1.85f);
+      float ease = 1f - (1f - u) * (1f - u) * (1f - u);
+      settle = max(0f, min(1f, (age - 1.55f) / .45f));
+      cx = w * (1.10f - .31f * ease);
+      footY = h * .562f;
+      shadowAlpha = min(1f, u * 2.4f);
+    } else {
+      float u = min(1f, age / .85f);
+      float ease = 1f - (1f - u) * (1f - u) * (1f - u);
+      settle = ease;
+      cx = w * .79f;
+      footY = h * .562f + (1f - ease) * baseH * .04f;
+      shadowAlpha = ease;
+    }
 
     // Ground contact shadow
     c.save();
@@ -138,7 +164,7 @@ final class Walker {
     c.scale(baseH * .16f, baseH * .028f);
     p.setColorFilter(null);
     p.setShader(shadow);
-    p.setAlpha(Math.round(255 * min(1f, u * 2.2f)));
+    p.setAlpha(Math.round(255 * shadowAlpha));
     c.drawCircle(0, 0, 1f, p);
     p.setShader(null);
     c.restore();
@@ -156,20 +182,28 @@ final class Walker {
             Color.red(skyColor) / 18, Color.green(skyColor) / 18, Color.blue(skyColor) / 16);
     LightingColorFilter lightFilter = new LightingColorFilter(Color.rgb(mr, mg, mb), tintAdd);
 
-    // Phase 1: Genuine 4-frame human walk cycle entering from the right
-    if (settle < 1f && walkSprites != null) {
-      int frameIdx = ((int) (age * 6.2f)) & 3;
-      Bitmap wf = walkSprites[frameIdx];
-      if (wf != null && !wf.isRecycled()) {
-        float wh = baseH;
-        float ww = wh * wf.getWidth() / (float) wf.getHeight();
-        p.setColorFilter(lightFilter);
-        p.setAlpha(Math.round(255 * min(1f, u * 3f) * (1f - settle)));
-        c.drawBitmap(wf, null, new RectF(cx - ww * .5f, footY - wh, cx + ww * .5f, footY), p);
+    // Phase 1: Inter-frame blended 4-frame human walk cycle in the exact matching seasonal outfit
+    if (hasWalk && settle < 1f) {
+      float fPos = age * 6.0f;
+      int f0 = ((int) fPos) & 3;
+      int f1 = (f0 + 1) & 3;
+      float blend = fPos - (int) fPos;
+      float groupAlpha = min(1f, age * 2.2f) * (1f - settle);
+      p.setColorFilter(lightFilter);
+      Bitmap b0 = walkSprites[f0], b1 = walkSprites[f1];
+      if (b0 != null && !b0.isRecycled()) {
+        float ww = baseH * b0.getWidth() / (float) b0.getHeight();
+        p.setAlpha(Math.round(255 * groupAlpha * (1f - blend * .55f)));
+        c.drawBitmap(b0, null, new RectF(cx - ww * .5f, footY - baseH, cx + ww * .5f, footY), p);
+      }
+      if (b1 != null && !b1.isRecycled() && blend > .15f) {
+        float ww = baseH * b1.getWidth() / (float) b1.getHeight();
+        p.setAlpha(Math.round(255 * groupAlpha * blend * .75f));
+        c.drawBitmap(b1, null, new RectF(cx - ww * .5f, footY - baseH, cx + ww * .5f, footY), p);
       }
     }
 
-    // Phase 2: Standing seasonal / real hand-held umbrella portrait with gentle breeze shimmer
+    // Phase 2: Standing seasonal / real hand-held umbrella portrait with subtle breeze shimmer
     if (settle > 0f) {
       float targetH = umbrella ? baseH * 1.16f : baseH;
       float targetW = targetH * idleSprite.getWidth() / (float) idleSprite.getHeight();
