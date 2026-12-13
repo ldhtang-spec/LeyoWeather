@@ -22,14 +22,12 @@ public class Widgets extends AppWidgetProvider {
 
   public static class W3 extends Widgets {}
 
-  public static class W5 extends Widgets {}
-
   public static class W6 extends Widgets {}
 
-  static final Class<?>[] types = {W0.class, W1.class, W2.class, W3.class, W5.class, W6.class};
-  static String[] names = {"天气概览", "综合天气", "多日天气", "极简天气", "大字天气", "空气质量"};
-  // Retain the original preference slots, including the gap left by the old dial.
-  static final int[] defaults = {-1, -2, -3, -4, -6, -7};
+  static final Class<?>[] types = {W0.class, W1.class, W2.class, W3.class, W6.class};
+  static String[] names = {"天气概览", "综合天气", "多日天气", "极简天气", "空气质量"};
+  // Retain the original preference slots for backwards compatibility.
+  static final int[] defaults = {-1, -2, -3, -4, -7};
   static int[] colors = {0xff12365c, 0xff0a1220, 0xff485280, 0xff236464, 0xfff2f8ff};
   static int[] inks = {Color.WHITE, 0xffc8eeff, 0xffffdfaa, 0xff101c2a};
 
@@ -41,7 +39,6 @@ public class Widgets extends AppWidgetProvider {
     SharedPreferences prefs = Store.get(c).p;
     SharedPreferences.Editor editor = prefs.edit();
     for (int id : ids) {
-      Frost.file(c, id).delete();
       for (String key : prefs.getAll().keySet())
         if (key.matches("w" + id + "[a-z]+")) editor.remove(key);
     }
@@ -76,9 +73,13 @@ public class Widgets extends AppWidgetProvider {
     for (int k = 0; k < types.length; k++) for (int id : ids(c, k)) update(c, k, id);
   }
 
-  static String lunar() {
+  static String dateLunar() {
+    java.time.LocalDate today = java.time.LocalDate.now();
     android.icu.util.ChineseCalendar cal = new android.icu.util.ChineseCalendar();
-    return "农历 "
+    return today.getMonthValue()
+        + "月"
+        + today.getDayOfMonth()
+        + "日  "
         + lunarDate(
             cal.get(android.icu.util.Calendar.MONTH) + 1,
             cal.get(android.icu.util.Calendar.DAY_OF_MONTH),
@@ -137,20 +138,15 @@ public class Widgets extends AppWidgetProvider {
     boolean single = installed.length == 1 && installed[0] == id;
     boolean reset = field.equals("reset");
     SharedPreferences.Editor edit = p.edit();
-    if (single && !reset && !field.equals("picture")) {
+    if (single && !reset) {
       String target = "w" + shared + field;
       if (field.equals("compact")) edit.putBoolean(target, compact(p, k, id));
       else edit.putInt(target, style(p, k, id, field, 0));
     }
-    if (reset && (single || id < 0)) {
-      clearOverride(p, edit, shared, field);
-      Frost.file(c, shared).delete();
-    }
-    if (id < 0 || (single && !field.equals("picture")) || reset) {
-      for (int actual : id < 0 ? installed : new int[] {id}) {
+    if (reset && (single || id < 0)) clearOverride(p, edit, shared, field);
+    if (id < 0 || single || reset) {
+      for (int actual : id < 0 ? installed : new int[] {id})
         clearOverride(p, edit, actual, field);
-        if (reset || field.equals("picture")) Frost.file(c, actual).delete();
-      }
     }
     edit.apply();
     if (pendingRefresh != null) refreshHandler.removeCallbacks(pendingRefresh);
@@ -179,36 +175,27 @@ public class Widgets extends AppWidgetProvider {
       Map<Integer, Bitmap> dynamic) {
     Store s = Store.get(ctx);
     SharedPreferences p = s.p;
-    int photo = Frost.file(ctx, id).exists() ? id : defaults[k];
     float w = max(48, width), h = max(40, height);
-    int scale = dynamic != null && w * h > 60000 ? 1 : 2;
+    // Keep RemoteViews parcel safely under Binder limits so launchers persist widgets across
+    // process termination (e.g. swiping app from Recents).
+    int scale = dynamic != null && w * h > 18000 ? 1 : 2;
     Bitmap b = Bitmap.createBitmap((int) w * scale, (int) h * scale, Bitmap.Config.ARGB_8888);
     Canvas c = new Canvas(b);
     c.scale(scale, scale);
     Canvas chart = dynamic == null ? c : layer(dynamic, R.id.widget_marks, (int) w, (int) h, scale);
+    Canvas icons = dynamic == null ? c : layer(dynamic, R.id.widget_icons, (int) w, (int) h, scale);
     Paint a = new Paint(3);
     float radius = style(p, k, id, "radius", 28), opacity = style(p, k, id, "alpha", 65) / 100f;
     int bg = colors[colorChoice(p, k, id, "color")], ink = inks[colorChoice(p, k, id, "ink")];
     int shine = style(p, k, id, "shine", 35);
     if (dynamic != null) {
-      boolean picture = Frost.file(ctx, photo).exists();
-      if (picture)
-        Frost.draw(
-            ctx,
-            photo,
-            layer(dynamic, R.id.widget_photo, (int) w, (int) h, 1),
-            w,
-            h,
-            radius,
-            opacity);
-      else dynamic.put(R.id.widget_photo, null);
       Canvas base = layer(dynamic, R.id.widget_base, (int) w, (int) h, 1);
       Canvas wash = layer(dynamic, R.id.widget_wash, (int) w, (int) h, 1);
       a.setColor(Color.WHITE);
-      a.setAlpha(Math.round(opacity * (picture ? 135 : 255)));
+      a.setAlpha(Math.round(opacity * 255));
       base.drawRoundRect(1, 1, w - 1, h - 1, radius, radius, a);
       a.setShader(new LinearGradient(0, 0, w, h, 0x12ffffff, 0xeaffffff, Shader.TileMode.CLAMP));
-      a.setAlpha(Math.round(opacity * (picture ? 100 : 170 + shine * .85f)));
+      a.setAlpha(Math.round(opacity * (170 + shine * .85f)));
       wash.drawRoundRect(1, 1, w - 1, h - 1, radius, radius, a);
       a.setShader(null);
       ink = Color.WHITE;
@@ -233,8 +220,7 @@ public class Widgets extends AppWidgetProvider {
             };
       }
       a.setShader(new LinearGradient(0, 0, w, h, stops, null, Shader.TileMode.CLAMP));
-      Frost.draw(ctx, photo, c, w, h, radius, opacity);
-      a.setAlpha((int) (opacity * (Frost.file(ctx, photo).exists() ? 102 : 255)));
+      a.setAlpha((int) (opacity * 255));
       c.drawRoundRect(1, 1, w - 1, h - 1, radius, radius, a);
       a.setShader(null);
     }
@@ -266,12 +252,6 @@ public class Widgets extends AppWidgetProvider {
     String feels = "体感 " + temp(f.n("apparent_temperature"), fahr);
     boolean day = f.n("is_day") == 1;
     if (k == 4) {
-      label(c, a, t, w * .29f, h * .5f, min(h * .52f, 34) * font, w * .43f);
-      label(c, a, condition, w * .73f, h * .33f, min(h * .28f, 15) * font, w * .42f);
-      label(c, a, feels, w * .73f, h * .68f, min(h * .25f, 14) * font, w * .42f);
-      return b;
-    }
-    if (k == 5) {
       Air air = new Air(f, o);
       float r = min(w, h) * .31f;
       a.setStyle(Paint.Style.STROKE);
@@ -304,33 +284,33 @@ public class Widgets extends AppWidgetProvider {
       if (f.stale()) label(c, a, "数据已过期", w / 2, h * .9f, 10, w * .9f);
       return b;
     }
+    String dateInfo = dateLunar();
     if (k == 0 || k == 3) {
-      float span = k == 0 ? w * .58f : w;
-      Plot.icon(chart, a, span * .21f, h * .5f, min(span * .138f, h * .27f), f.code, day);
+      float span = k == 0 ? w * .52f : w;
+      Plot.icon(icons, a, span * .22f, h * .5f, min(span * .14f, h * .27f), f.code, day);
       a.setColor(ink);
-      label(c, a, t, span * .65f, h * .325f, min(h * .43f, 30) * font, span * .54f);
-      label(c, a, condition, span * .65f, h * .725f, min(h * .23f, 14) * font, span * .62f);
+      label(c, a, t, span * .67f, h * .33f, min(h * .42f, 28) * font, span * .52f);
+      label(c, a, condition, span * .67f, h * .73f, min(h * .22f, 13) * font, span * .58f);
       if (k == 0) {
-        label(c, a, feels, w * .77f, h * .325f, min(h * .27f, 16) * font, w * .39f);
-        label(c, a, range, w * .77f, h * .725f, min(h * .23f, 14) * font, w * .39f);
+        label(c, a, dateInfo, w * .75f, h * .23f, min(h * .20f, 11.5f) * font, w * .44f);
+        label(c, a, feels, w * .75f, h * .51f, min(h * .22f, 13) * font, w * .44f);
+        label(c, a, range, w * .75f, h * .79f, min(h * .21f, 12.5f) * font, w * .44f);
       }
       return b;
     }
-    label(c, a, t + "  " + condition, w / 2, h * .14f, 16 * font, w * .91f);
-    if (k == 1)
+    if (k == 1) {
+      label(c, a, dateInfo, w / 2, h * .12f, 11 * font, w * .92f);
       label(
           c,
           a,
-          "体感 "
-              + temp(f.n("apparent_temperature"), fahr)
-              + "    "
-              + temp(f.day("temperature_2m_min", 0), fahr)
-              + " / "
-              + temp(f.day("temperature_2m_max", 0), fahr),
+          t + " " + condition + "  ·  " + feels + "  ·  " + range,
           w / 2,
-          h * .32f,
+          h * .29f,
           13 * font,
           w * .94f);
+    } else {
+      label(c, a, t + "  " + condition + "   ·   " + dateInfo, w / 2, h * .14f, 14 * font, w * .92f);
+    }
     int count = compact ? 4 : 6;
     float last = 0;
     for (int j = 0; j < count; j++) {
@@ -339,7 +319,7 @@ public class Widgets extends AppWidgetProvider {
       if (k == 1) {
         label(c, a, num(f.hour("precipitation_probability", i)) + "%", x, h * .52f, 11, w / count);
         Plot.icon(
-            chart,
+            icons,
             a,
             x,
             h * .69f,

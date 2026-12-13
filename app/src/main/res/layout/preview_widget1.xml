@@ -1,0 +1,75 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/preview_widget_bg"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:paddingHorizontal="12dp"
+    android:paddingVertical="8dp">
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="12月13日  冬月初五"
+        android:textColor="#FFAEECFF"
+        android:textSize="11sp"/>
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:text="22° 晴  ·  体感 21°  ·  16° / 25°"
+        android:textColor="#FFFFFFFF"
+        android:textSize="12sp"/>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="0%" android:textColor="#FFAEECFF" android:textSize="10sp"/>
+            <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/crystal"/>
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="22°" android:textColor="#FFFFFFFF" android:textSize="12sp"/>
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="10%" android:textColor="#FFAEECFF" android:textSize="10sp"/>
+            <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/crystal"/>
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="23°" android:textColor="#FFFFFFFF" android:textSize="12sp"/>
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="20%" android:textColor="#FFAEECFF" android:textSize="10sp"/>
+            <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/crystal"/>
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="21°" android:textColor="#FFFFFFFF" android:textSize="12sp"/>
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="5%" android:textColor="#FFAEECFF" android:textSize="10sp"/>
+            <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/crystal"/>
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="19°" android:textColor="#FFFFFFFF" android:textSize="12sp"/>
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

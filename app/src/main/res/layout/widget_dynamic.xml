@@ -1,9 +1,9 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent"
     android:theme="@android:style/Theme.DeviceDefault.DayNight">
-    <ImageView android:id="@+id/widget_photo" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY"/>
     <ImageView android:id="@+id/widget_base" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:tint="@color/widget_surface" android:tintMode="src_in"/>
     <ImageView android:id="@+id/widget_wash" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:tint="@color/widget_secondary" android:tintMode="src_in"/>
     <ImageView android:id="@+id/widget_marks" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:tint="@color/widget_accent" android:tintMode="src_in"/>
+    <ImageView android:id="@+id/widget_icons" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY"/>
     <ImageView android:id="@+id/art" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:tint="@color/widget_ink" android:tintMode="src_in"/>
 </FrameLayout>

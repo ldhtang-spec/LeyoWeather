@@ -16,12 +16,6 @@ interface WeatherProvider {
   JSONObject fetch(String type, String query) throws Exception;
 }
 
-interface QWeatherAdapter extends WeatherProvider {}
-
-interface NowcastProvider {
-  JSONObject precipitation(double latitude, double longitude) throws Exception;
-}
-
 class OpenMeteoProvider implements WeatherProvider {
   final SharedPreferences p;
 
@@ -263,6 +257,7 @@ class Store extends SQLiteOpenHelper {
     if (!city(id).optString("pair").equals(pair)) throw new IOException("城市已更改");
     getWritableDatabase()
         .execSQL("INSERT OR REPLACE INTO forecast VALUES (?,?)", new Object[] {pair, o.toString()});
+    Alerts.refreshIfNeeded(p);
     return f;
   }
 }

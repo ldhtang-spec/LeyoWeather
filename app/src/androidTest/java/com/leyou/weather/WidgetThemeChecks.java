@@ -25,7 +25,7 @@ public final class WidgetThemeChecks extends Instrumentation {
     try {
       runOnMainSync(this::checkLayouts);
       result.putString(
-          "stream", "OK (1 test) - six widget types, inherited theme, override, reset");
+          "stream", "OK (1 test) - five widget types, inherited theme, override, reset");
       finish(Activity.RESULT_OK, result);
     } catch (Throwable error) {
       result.putString("stream", "FAILED " + error);

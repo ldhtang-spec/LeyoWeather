@@ -25,11 +25,12 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
   Forecast f;
   Scene scene;
   float dp;
-  LinearLayout body, bar;
+  LinearLayout body, bar, heroView;
   ScrollView scroll;
   FrameLayout root;
   String page = "home", message = "";
-  TextView status, headline;
+  TextView status, headline, barSummary, pullHint;
+  boolean advancedVisual;
   int top, bottom, token;
   boolean busy, foreground, locating;
   android.net.ConnectivityManager.NetworkCallback reconnect;
@@ -354,7 +355,13 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
       }
       if (child.getAlpha() != alpha) child.setAlpha(alpha);
       if (child.getTranslationY() != offset) child.setTranslationY(offset);
-      if (child instanceof Glass && visible > 0) child.invalidate();
+      if (visible > 0) {
+        if (child instanceof Glass) child.invalidate();
+        else if (child instanceof ViewGroup vg) {
+          for (int k = 0; k < vg.getChildCount(); k++)
+            if (vg.getChildAt(k) instanceof Glass g) g.invalidate();
+        }
+      }
     }
     scroll.removeCallbacks(fadeFrame);
     if (pending) scroll.postOnAnimation(fadeFrame);
@@ -370,6 +377,9 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     if (body != null) body.animate().cancel();
     page = name;
     status = null;
+    heroView = null;
+    barSummary = null;
+    pullHint = null;
     if (scene != null) scene.running = false;
     root.removeAllViews();
     scene = new Scene(this, f);
@@ -429,8 +439,27 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     headline.setEllipsize(android.text.TextUtils.TruncateAt.END);
     if (main) {
       headline.setOnClickListener(v -> cities());
+      barSummary = text(bar, f == null ? "" : temp(f.n("temperature_2m")) + " " + sky(f.code), 15, ACCENT);
+      barSummary.setAlpha(0f);
+      barSummary.setPadding(px(6), 0, px(6), 0);
+      barSummary.setOnClickListener(v -> scroll.smoothScrollTo(0, 0));
       action(bar, "↻", () -> refresh(true)).setTextSize(25);
-      action(bar, "•••", this::settings).setContentDescription("设置");
+      action(bar, "设置", this::settings);
+      pullHint = new TextView(this);
+      pullHint.setText("下拉刷新");
+      pullHint.setTextSize(13);
+      pullHint.setTextColor(WHITE);
+      pullHint.setGravity(Gravity.CENTER);
+      pullHint.setPadding(px(16), px(6), px(16), px(6));
+      GradientDrawable pill = new GradientDrawable();
+      pill.setColor(0x990c2c42);
+      pill.setCornerRadius(px(16));
+      pill.setStroke(max(1, px(1)), 0x80d8f5ff);
+      pullHint.setBackground(pill);
+      pullHint.setAlpha(0f);
+      FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(W, W, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+      plp.topMargin = top + px(58);
+      root.addView(pullHint, plp);
     }
     body.addOnLayoutChangeListener(
         (view, l, t, r, b, ol, ot, or, ob) -> {
@@ -443,9 +472,19 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
           updatePanels(y);
           float u = max(0, min(1, y / (150 * dp)));
           bar.setBackgroundColor((scene.palette.glass() & 0xffffff) | ((int) (230 * u) << 24));
-          if (main && f != null && (y >= 150 * dp) != (oy >= 150 * dp))
-            headline.setText(
-                title + (u >= 1 ? "   " + temp(f.n("temperature_2m")) + " " + sky(f.code) : ""));
+          if (heroView != null) {
+            float fade = max(0f, min(1f, 1f - u * 1.15f));
+            heroView.setAlpha(fade);
+            float sc = 1f - u * .1f;
+            heroView.setScaleX(sc);
+            heroView.setScaleY(sc);
+            heroView.setTranslationY(-u * px(16));
+          }
+          if (barSummary != null) {
+            float show = max(0f, min(1f, (u - .45f) / .55f));
+            barSummary.setAlpha(show);
+            barSummary.setTranslationY((1f - show) * px(6));
+          }
         });
   }
 
@@ -482,20 +521,40 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
         prompt.show();
         return true;
       }
-      if (swipe && e.getAction() == 1) {
-        if (abs(dx) > px(78) && abs(dx) > abs(dy) * 1.5) {
-          JSONArray arr = db.cities();
-          int n = arr.length();
-          if (n > 1)
-            for (int j = 0; j < n; j++)
-              if (arr.optJSONObject(j).optString("id").equals(db.active())) {
-                choose(arr.optJSONObject((j + (dx < 0 ? 1 : n - 1)) % n));
-                return true;
-              }
+      if (swipe && e.getAction() == MotionEvent.ACTION_MOVE) {
+        if (dy > px(12) && dy > abs(dx) * 1.2f) {
+          float pull = min(px(68), (dy - px(12)) * .36f);
+          body.setTranslationY(pull);
+          if (pullHint != null) {
+            pullHint.setAlpha(min(1f, pull / px(40)));
+            pullHint.setTranslationY(pull * .45f);
+            pullHint.setText(dy > px(90) ? "松手立即更新" : "下拉刷新");
+          }
+        } else if (abs(dx) > px(14) && abs(dx) > abs(dy) * 1.2f && db.cities().length() > 1) {
+          if (heroView != null) heroView.setTranslationX(max(-px(52), min(px(52), dx * .28f)));
         }
-        if (dy > px(90) && dy > abs(dx) * 1.6) {
-          refresh(true);
-          return true;
+      }
+      if (swipe && (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL)) {
+        if (body.getTranslationY() != 0) body.animate().translationY(0).setDuration(220).start();
+        if (heroView != null && heroView.getTranslationX() != 0)
+          heroView.animate().translationX(0).setDuration(220).start();
+        if (pullHint != null && pullHint.getAlpha() > 0)
+          pullHint.animate().alpha(0).translationY(0).setDuration(180).start();
+        if (e.getAction() == MotionEvent.ACTION_UP) {
+          if (abs(dx) > px(78) && abs(dx) > abs(dy) * 1.5) {
+            JSONArray arr = db.cities();
+            int n = arr.length();
+            if (n > 1)
+              for (int j = 0; j < n; j++)
+                if (arr.optJSONObject(j).optString("id").equals(db.active())) {
+                  choose(arr.optJSONObject((j + (dx < 0 ? 1 : n - 1)) % n));
+                  return true;
+                }
+          }
+          if (dy > px(90) && dy > abs(dx) * 1.6) {
+            refresh(true);
+            return true;
+          }
         }
       }
     }
@@ -537,6 +596,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
       return;
     }
     LinearLayout hero = new LinearLayout(this);
+    heroView = hero;
     hero.setOrientation(1);
     hero.setPadding(px(10), 0, px(4), 0);
     body.addView(hero, M, W);
@@ -569,32 +629,178 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
             13,
             WHITE);
     if (!message.isEmpty()) text(hero, message, 13, WHITE);
-    if (p.getBoolean("lunar", false)) text(hero, Widgets.lunar(), 14, WHITE);
+    if (p.getBoolean("lunar", true)) text(hero, lunar(), 14, WHITE);
+    List<Alerts.Warning> warnings = Alerts.forCity(p, city, f.zone.getId());
+    if (!warnings.isEmpty()) {
+      Glass alertCard = panel("气象灾害预警 · 中央气象台");
+      for (Alerts.Warning w : warnings) {
+        LinearLayout wr = row(alertCard);
+        wr.setPadding(0, px(4), 0, px(4));
+        TextView badge = new TextView(this);
+        badge.setText(w.level());
+        badge.setTextSize(12);
+        badge.setTextColor(WHITE);
+        badge.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(w.color());
+        bg.setCornerRadius(px(8));
+        badge.setBackground(bg);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(px(24), px(24));
+        blp.setMarginEnd(px(10));
+        wr.addView(badge, blp);
+        LinearLayout wi = new LinearLayout(this);
+        wi.setOrientation(LinearLayout.VERTICAL);
+        wr.addView(wi, new LinearLayout.LayoutParams(0, W, 1));
+        text(wi, w.title(), 14, WHITE);
+        if (!w.time().isEmpty()) text(wi, "发布于 " + w.time() + " · 点击查看官方详情 ›", 11, SOFT);
+        wr.setOnClickListener(v -> openPage(w.url()));
+      }
+    }
     for (String k : order()) if (!p.getBoolean("hide" + k, false)) module(Integer.parseInt(k));
-    text(body, "Open-Meteo  ·  Best Match    /    当地时间 " + f.zone, 12, SOFT);
-    link(body, "数据来源与授权", () -> sources(false));
+    TextView credit =
+        text(body, "Open-Meteo  ·  Best Match    /    当地时间 " + f.zone + "  ›", 12, SOFT);
+    credit.setMinHeight(px(40));
+    credit.setOnClickListener(v -> sources(false));
+  }
+
+  static String lunar() {
+    android.icu.util.ChineseCalendar cal = new android.icu.util.ChineseCalendar();
+    return "农历 "
+        + lunarDate(
+            cal.get(android.icu.util.Calendar.MONTH) + 1,
+            cal.get(android.icu.util.Calendar.DAY_OF_MONTH),
+            cal.get(android.icu.util.Calendar.IS_LEAP_MONTH) == 1);
   }
 
   String[] order() {
-    return p.getString("order", "0,1,2,3,4,5,6").split(",");
+    String raw = p.getString("order", "0,1,6,3,4,5");
+    if (raw.equals("0,1,2,3,4,5,6") || raw.equals("0,1,3,4,5,6")) raw = "0,1,6,3,4,5";
+    List<String> valid = new ArrayList<>();
+    for (String k : raw.split(",")) if (!k.equals("2") && !k.isEmpty()) valid.add(k);
+    return valid.toArray(new String[0]);
+  }
+
+  Glass bentoCard(LinearLayout row, String title, boolean first) {
+    Glass card = new Glass(scene);
+    card.setPadding(px(14), px(12), px(14), px(13));
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, M, 1);
+    if (!first) lp.setMarginStart(px(10));
+    row.addView(card, lp);
+    TextView t = text(card, title, 12, SOFT);
+    t.setLetterSpacing(.06f);
+    t.setPadding(0, 0, 0, px(4));
+    return card;
+  }
+
+  LinearLayout bentoRow() {
+    LinearLayout r = new LinearLayout(this);
+    r.setOrientation(LinearLayout.HORIZONTAL);
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(M, W);
+    lp.bottomMargin = px(10);
+    body.addView(r, lp);
+    return r;
+  }
+
+  static String uvLevel(double u) {
+    if (!Double.isFinite(u)) return "—";
+    if (u < 3) return "低";
+    if (u < 6) return "中等";
+    if (u < 8) return "高";
+    if (u < 11) return "很强";
+    return "极强";
   }
 
   void module(int k) {
+    if (k == 4) {
+      int i = max(0, f.start - (f.time.getMinute() == 0 ? 0 : 1));
+      double vis = f.hour("visibility", i);
+      double uv = f.hour("uv_index", i);
+      double hum = f.n("relative_humidity_2m");
+      double pres = f.n("surface_pressure");
+      double cloud = f.n("cloud_cover");
+      double wdir = f.n("wind_direction_10m");
+
+      LinearLayout r1 = bentoRow();
+      Glass windCard = bentoCard(r1, "风向与风速", true);
+      windCard.addView(new Controls.Gauge(this, 0, (float) wdir, ACCENT), M, px(76));
+      text(windCard, dir(wdir) + "风  " + wind(f.n("wind_speed_10m")), 15, WHITE);
+      text(windCard, "阵风 " + wind(f.n("wind_gusts_10m")), 12, SOFT);
+
+      Glass uvCard = bentoCard(r1, "紫外线指数", false);
+      text(uvCard, Double.isFinite(uv) ? String.format(Locale.US, "%.1f", uv) : "—", 28, WHITE);
+      text(uvCard, uvLevel(uv), 14, ACCENT);
+      uvCard.addView(new Controls.Gauge(this, 1, (float) uv, ACCENT), M, px(28));
+      text(uvCard, uv >= 3 ? "户外注意防晒" : "无需特殊防护", 12, SOFT);
+
+      LinearLayout r2 = bentoRow();
+      Glass humCard = bentoCard(r2, "湿度与露点", true);
+      text(humCard, num(hum) + "%", 28, WHITE);
+      humCard.addView(
+          new Controls.Gauge(this, 2, (float) (hum / 100.0), 0xff7bdfff), M, px(22));
+      text(humCard, "露点 " + temp(f.hour("dew_point_2m", i)), 12, SOFT);
+
+      Glass presCard = bentoCard(r2, "地面气压", false);
+      presCard.addView(new Controls.Gauge(this, 3, (float) pres, ACCENT), M, px(66));
+      text(presCard, num(pres) + " hPa", 17, WHITE);
+      text(presCard, pres >= 1020 ? "偏高" : pres <= 1000 ? "偏低" : "正常区间", 12, SOFT);
+
+      LinearLayout r3 = bentoRow();
+      Glass visCard = bentoCard(r3, "能见度与云量", true);
+      text(
+          visCard,
+          p.getBoolean("mile", false) ? num(vis / 1609.34) + " mi" : num(vis / 1000) + " km",
+          24,
+          WHITE);
+      visCard.addView(
+          new Controls.Gauge(this, 2, (float) (cloud / 100.0), 0xffc8e4ff), M, px(20));
+      text(visCard, "云量 " + num(cloud) + "%", 12, SOFT);
+
+      Glass precipCard = bentoCard(r3, "降水与积雪", false);
+      text(precipCard, f.c.optString("precipitation", "0") + " mm", 24, WHITE);
+      text(precipCard, "降雪 " + f.c.optString("snowfall", "0") + " cm", 12, SOFT);
+      text(precipCard, "积雪深度 " + num(100 * f.hour("snow_depth", i)) + " cm", 12, SOFT);
+      return;
+    }
     Glass g =
         panel(
             modules[k]
-                + (k == 0 || k == 2 ? "   /   48 小时" : k == 1 ? "   /   " + days() + " 天" : ""));
-    if (k == 0 || k == 2) {
+                + (k == 0 ? "   /   48 小时" : k == 1 ? "   /   " + days() + " 天" : ""));
+    if (k == 0) {
+      LinearLayout tabs = row(g);
       HorizontalScrollView hs = new HorizontalScrollView(this);
       hs.setHorizontalScrollBarEnabled(false);
-      hs.addView(new Plot(this, k == 0 ? 0 : 1), px(66 * 48), px(166));
+      TextView[] buttons = new TextView[2];
+      Runnable[] show = new Runnable[1];
+      show[0] =
+          () -> {
+            int mode = p.getInt("hourlyMode", 0);
+            hs.removeAllViews();
+            hs.addView(new Plot(this, mode), px(66 * 48), px(166));
+            buttons[0].setTextColor(mode == 0 ? ACCENT : SOFT);
+            buttons[1].setTextColor(mode == 1 ? ACCENT : SOFT);
+          };
+      buttons[0] =
+          action(
+              tabs,
+              "温度曲线",
+              () -> {
+                p.edit().putInt("hourlyMode", 0).apply();
+                show[0].run();
+              });
+      buttons[1] =
+          action(
+              tabs,
+              "降水趋势",
+              () -> {
+                p.edit().putInt("hourlyMode", 1).apply();
+                show[0].run();
+              });
+      weight(buttons[0]);
+      weight(buttons[1]);
+      gap(g, 6);
       g.addView(hs, M, px(166));
-      if (k == 0)
-        text(
-            g,
-            "日出 " + f.sun("sunrise", 0) + "     日落 " + f.sun("sunset", 0) + "    ·    轻触查看详情",
-            12,
-            SOFT);
+      show[0].run();
+      text(g, "轻触时段查看风速与降水详情", 12, SOFT);
     } else if (k == 1) {
       for (int j = 0; j < days(); j++) {
         int i = j;
@@ -635,40 +841,41 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
       Air regional = new Air(f, db.city(db.active()));
       int index = regional.index;
       LinearLayout summary = row(g);
-      text(summary, index < 0 ? "—" : String.valueOf(index), 32, WHITE);
-      text(summary, "   " + regional.grade, 19, WHITE);
-      if (!regional.label.isEmpty()) text(g, regional.label, 14, ACCENT);
-      if (regional.standard == Air.Standard.CN)
-        text(g, "按 HJ 633—2026 分级 · 逐小时模型浓度推算，非官方实测", 12, SOFT);
+      text(summary, index < 0 ? "—" : String.valueOf(index), 34, WHITE);
+      text(summary, "   " + regional.grade, 20, WHITE);
+      if (index >= 0) {
+        String tip =
+            regional.poor()
+                ? "空气质量偏弱，敏感人群建议减少长时间户外活动"
+                : index <= (regional.standard == Air.Standard.EU ? 20 : 50)
+                    ? "空气清新，适合户外活动"
+                    : "空气质量尚可，可正常户外活动";
+        text(g, tip, 13, ACCENT);
+        g.addView(
+            new Controls.Gauge(
+                this,
+                2,
+                min(1f, index / (regional.standard == Air.Standard.EU ? 120f : 300f)),
+                regional.poor() ? 0xffffb875 : 0xff87e3bc),
+            M,
+            px(18));
+      }
       if (regional.levels == null) {
         text(g, "需刷新空气数据", 14, SOFT);
         return;
       }
       JSONObject levels = regional.levels;
-      text(g, "数据时间  " + air.optString("time").replace('T', ' '), 13, SOFT);
-      text(g, "污染物浓度（微克/立方米）", 12, SOFT);
-      String[] names = {"细颗粒物（PM2.5）", "可吸入颗粒物（PM10）", "臭氧", "二氧化氮", "二氧化硫", "一氧化碳"};
+      String stamp = air.optString("time").replace('T', ' ');
+      if (stamp.length() > 11) stamp = stamp.substring(11);
+      String basis = regional.label.isEmpty() ? "模型估算参考" : regional.label + " · 模型参考";
+      text(g, basis + " · " + stamp + " 更新 · 单位 μg/m³", 12, SOFT);
+      String[] names = {
+        "PM2.5  细颗粒物", "PM10  可吸入颗粒物", "O₃  臭氧", "NO₂  二氧化氮", "SO₂  二氧化硫", "CO  一氧化碳"
+      };
       int j = 0;
       for (String key :
           "pm2_5 pm10 ozone nitrogen_dioxide sulphur_dioxide carbon_monoxide".split(" "))
         metric(g, names[j++], levels.isNull(key) ? "—" : levels.optString(key));
-    } else if (k == 4) {
-      int i = max(0, f.start - (f.time.getMinute() == 0 ? 0 : 1));
-      double vis = f.hour("visibility", i);
-      metric(g, "风向与风速", dir(f.n("wind_direction_10m")) + "风  " + wind(f.n("wind_speed_10m")));
-      metric(g, "阵风", wind(f.n("wind_gusts_10m")));
-      metric(g, "湿度", num(f.n("relative_humidity_2m")) + "%");
-      metric(g, "地面气压", num(f.n("surface_pressure")) + " hPa");
-      metric(g, "云量", num(f.n("cloud_cover")) + "%");
-      metric(
-          g,
-          "能见度",
-          p.getBoolean("mile", false) ? num(vis / 1609.34) + " mi" : num(vis / 1000) + " km");
-      metric(g, "紫外线指数", at(f.h, "uv_index", i));
-      metric(g, "露点", temp(f.hour("dew_point_2m", i)));
-      metric(g, "降水", f.c.optString("precipitation") + " mm");
-      metric(g, "降雪", f.c.optString("snowfall") + " cm");
-      metric(g, "积雪深度", num(100 * f.hour("snow_depth", i)) + " cm");
     } else if (k == 5) {
       g.addView(new Plot(this, 2), M, px(84));
       metric(g, "日出 " + f.sun("sunrise", 0), "日落 " + f.sun("sunset", 0));
@@ -932,7 +1139,9 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     q.setSingleLine();
     q.setHint("城市名或 纬度,经度");
     q.setTextSize(16);
+    Controls.styleInput(q, dp);
     g.addView(q, M, W);
+    gap(g, 6);
     Glass results = g;
     LinearLayout list = new LinearLayout(this);
     list.setOrientation(1);
@@ -1024,28 +1233,63 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
       int j = i;
       JSONObject x = arr.optJSONObject(i);
       String id = x.optString("id");
-      LinearLayout group = new LinearLayout(this);
-      group.setOrientation(LinearLayout.VERTICAL);
-      favorites.addView(group, M, W);
-      LinearLayout l = row(group);
-      TextView name = action(l, x.optString("title"), () -> choose(x));
+      boolean active = id.equals(db.active());
+      Forecast cf = db.cached(id);
+      LinearLayout card = new LinearLayout(this);
+      card.setOrientation(LinearLayout.VERTICAL);
+      card.setPadding(px(14), px(12), px(12), px(12));
+      int c1 = cf == null ? 0x38153b59 : cf.n("is_day") == 1 ? 0x5522697a : 0x66141d38;
+      int c2 = cf == null ? 0x260c2238 : cf.n("is_day") == 1 ? 0x440e3f4c : 0x55090d1c;
+      GradientDrawable cardBg =
+          new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] {c1, c2});
+      cardBg.setCornerRadius(px(20));
+      cardBg.setStroke(max(1, px(1)), active ? 0xccaeecff : 0x45ffffff);
+      card.setBackground(cardBg);
+      LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(M, W);
+      clp.bottomMargin = px(10);
+      favorites.addView(card, clp);
+
+      LinearLayout topRow = row(card);
+      LinearLayout info = new LinearLayout(this);
+      info.setOrientation(LinearLayout.VERTICAL);
+      topRow.addView(info, new LinearLayout.LayoutParams(0, W, 1));
+      TextView name = text(info, x.optString("title"), 17, active ? ACCENT : WHITE);
       name.setMaxLines(1);
       name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-      name.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-      name.setTextColor(id.equals(db.active()) ? ACCENT : WHITE);
-      if (id.equals(db.active())) {
+      if (active) {
         GradientDrawable marker = new GradientDrawable();
         marker.setShape(GradientDrawable.OVAL);
         marker.setColor(ACCENT);
         marker.setSize(px(7), px(7));
         name.setCompoundDrawablesRelativeWithIntrinsicBounds(marker, null, null, null);
-        name.setCompoundDrawablePadding(px(9));
-        name.setPaddingRelative(px(14), px(8), px(12), px(8));
-      } else name.setPaddingRelative(px(30), px(8), px(12), px(8));
-      weight(name);
-      if (arr.length() > 1) dragHandle(name, group);
+        name.setCompoundDrawablePadding(px(7));
+      }
+      String sub =
+          cf != null
+              ? sky(cf.code)
+                  + "  ·  "
+                  + temp(cf.day("temperature_2m_min", 0))
+                  + " / "
+                  + temp(cf.day("temperature_2m_max", 0))
+              : "点击获取实时天气";
+      text(info, sub, 13, SOFT);
+      if (id.equals("gps"))
+        text(
+            info,
+            x.optString("detail")
+                + "  ·  "
+                + new java.text.SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
+                    .format(new Date(x.optLong("stamp"))),
+            11,
+            SOFT);
+
+      if (cf != null) {
+        TextView deg = text(topRow, temp(cf.n("temperature_2m")), 30, WHITE);
+        deg.setTypeface(Typeface.create("sans-serif-thin", 0));
+        deg.setPadding(px(8), 0, px(8), 0);
+      }
       action(
-          l,
+          topRow,
           "移除",
           () ->
               new GlassPrompt()
@@ -1069,16 +1313,8 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
                       })
                   .setNegativeButton("取消", null)
                   .show());
-      if (id.equals("gps"))
-        text(
-                group,
-                x.optString("detail")
-                    + "  ·  定位于 "
-                    + new java.text.SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
-                        .format(new Date(x.optLong("stamp"))),
-                12,
-                SOFT)
-            .setPaddingRelative(px(30), 0, 0, px(6));
+      card.setOnClickListener(v -> choose(x));
+      if (arr.length() > 1) dragHandle(card, card);
     }
   }
 
@@ -1188,18 +1424,20 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
   }
 
   void toggle(LinearLayout g, String title, String key, boolean fallback, Runnable next) {
-    Switch s = new Switch(this);
-    s.setText(title);
-    s.setTextColor(WHITE);
-    s.setTextSize(16);
-    s.setMinHeight(px(48));
-    s.setChecked(p.getBoolean(key, fallback));
-    g.addView(s, M, W);
-    s.setOnCheckedChangeListener(
-        (v, on) -> {
-          p.edit().putBoolean(key, on).apply();
-          if (next != null) next.run();
-        });
+    LinearLayout l = row(g);
+    l.setMinimumHeight(px(48));
+    TextView label = text(l, title, 16, WHITE);
+    weight(label);
+    Controls.GlassSwitch sw =
+        new Controls.GlassSwitch(
+            this,
+            p.getBoolean(key, fallback),
+            () -> {
+              p.edit().putBoolean(key, !p.getBoolean(key, fallback)).apply();
+              if (next != null) next.run();
+            });
+    l.addView(sw);
+    l.setOnClickListener(v -> sw.performClick());
   }
 
   void pick(LinearLayout g, String title, String key, String[] options, int def, Runnable next) {
@@ -1220,24 +1458,21 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
   }
 
   void slider(LinearLayout g, String title, String key, int def, int max, Runnable next) {
-    TextView t = text(g, title + "   " + p.getInt(key, def), 15, WHITE);
-    SeekBar s = new SeekBar(this);
-    s.setMax(max);
-    s.setProgress(p.getInt(key, def));
-    g.addView(s, M, px(40));
-    s.setOnSeekBarChangeListener(
-        new SeekBar.OnSeekBarChangeListener() {
-          public void onProgressChanged(SeekBar b, int i, boolean user) {
-            p.edit().putInt(key, i).apply();
-            t.setText(title + "   " + i);
-            g.invalidate();
-            if (next != null) next.run();
-          }
-
-          public void onStartTrackingTouch(SeekBar b) {}
-
-          public void onStopTrackingTouch(SeekBar b) {}
-        });
+    LinearLayout header = row(g);
+    weight(text(header, title, 15, WHITE));
+    TextView val = text(header, String.valueOf(p.getInt(key, def)), 14, ACCENT);
+    Controls.GlassSlider s =
+        new Controls.GlassSlider(
+            this,
+            max,
+            p.getInt(key, def),
+            i -> {
+              p.edit().putInt(key, i).apply();
+              val.setText(String.valueOf(i));
+              g.invalidate();
+              if (next != null) next.run();
+            });
+    g.addView(s, M, px(44));
   }
 
   void settings() {
@@ -1272,7 +1507,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     toggle(g, "12 小时制", "12", null);
     toggle(g, "风速使用米/秒", "ms", null);
     toggle(g, "距离使用英里", "mile", null);
-    toggle(g, "显示农历（设备日期）", "lunar", () -> Widgets.all(this));
+    toggle(g, "显示农历（设备日期）", "lunar", true, null);
     g = panel("本机存储");
     link(
         g,
@@ -1316,9 +1551,41 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
         });
   }
 
+  void applyVisualPreset(int lens, int opacity, int blur, int quality, int effects, boolean noWin) {
+    p.edit()
+        .putInt("lens", lens)
+        .putInt("opacity", opacity)
+        .putInt("blur", blur)
+        .putInt("quality", quality)
+        .putInt("effects", effects)
+        .putBoolean("noWindow", noWin)
+        .apply();
+    theme();
+  }
+
   void theme() {
     base("sub", "视觉与动效");
-    Glass g = panel("外观");
+    Glass preview = panel("实时预览");
+    LinearLayout pr = row(preview);
+    ImageView icon = new ImageView(this);
+    icon.setImageResource(R.drawable.crystal);
+    pr.addView(icon, px(44), px(44));
+    LinearLayout pInfo = new LinearLayout(this);
+    pInfo.setOrientation(LinearLayout.VERTICAL);
+    pInfo.setPadding(px(12), 0, 0, 0);
+    pr.addView(pInfo, new LinearLayout.LayoutParams(0, W, 1));
+    text(pInfo, f != null ? sky(f.code) + "   " + temp(f.n("temperature_2m")) : "天池晴空   22°", 21, WHITE);
+    text(pInfo, "拖动下方参数或切换预设可即时查看玻璃折射与质感", 12, SOFT);
+
+    Glass presets = panel("一键风格预设");
+    LinearLayout r1 = row(presets);
+    weight(action(r1, "液态冰晶", () -> applyVisualPreset(75, 48, 12, 1, 0, false)));
+    weight(action(r1, "极简通透", () -> applyVisualPreset(40, 28, 8, 1, 1, false)));
+    LinearLayout r2 = row(presets);
+    weight(action(r2, "柔和磨砂", () -> applyVisualPreset(20, 68, 24, 1, 1, false)));
+    weight(action(r2, "流畅省电", () -> applyVisualPreset(0, 62, 0, 2, 2, true)));
+
+    Glass g = panel("主题与动效");
     pick(
         g,
         "主题",
@@ -1332,29 +1599,48 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     if (p.getInt("theme", 0) == 4)
       text(g, scene.theme == 2 ? "当前随系统使用暗色外观" : "当前随系统使用浅色外观", 14, ACCENT);
     else pick(g, "玻璃明暗", "light", new String[] {"当地昼夜", "跟随系统", "深色", "浅色"}, 0, this::theme);
-    text(g, "天空随城市当地时间和天气变化。", 14, SOFT);
+    text(g, "天空随城市当地时间和天气变化。", 13, SOFT);
     pick(g, "场景画质", "quality", new String[] {"高画质", "均衡", "省电", "静态"}, 1, this::theme);
-    toggle(g, "传感器视差", "tilt", this::motion);
     pick(g, "页面转场与滚动淡入", "effects", new String[] {"明显", "轻柔", "关闭"}, 0, this::theme);
     if (!android.animation.ValueAnimator.areAnimatorsEnabled())
-      text(g, "系统已停用动画，请检查系统的移除动画或省电设置。", 14, SOFT);
-    toggle(g, "关闭贴屏雨雪", "noWindow", null);
-    slider(g, "液态玻璃 · 水滴折射", "lens", 75, 100, () -> updatePanels(scroll.getScrollY()));
-    text(g, "调整卡片和弹窗的弧形折射与边缘高光。滑到最左侧可关闭水滴质感。", 14, SOFT);
-    if (scene.quality == 3 || p.getInt("motion", 70) == 0)
-      text(g, "当前天气动画已暂停。请选择非静态画质，并提高动画强度。", 14, SOFT);
-    slider(
-        g,
-        "天气动画强度",
-        "motion",
-        70,
-        100,
+      text(g, "系统已停用动画，请检查系统的移除动画或省电设置。", 13, SOFT);
+
+    Glass adv = panel("");
+    link(
+        adv,
+        advancedVisual ? "收起高级参数微调  ︿" : "展开高级参数微调  ﹀",
         () -> {
-          scene.invalidate();
-          updatePanels(scroll.getScrollY());
+          advancedVisual = !advancedVisual;
+          int y = scroll.getScrollY();
+          theme();
+          scroll.post(() -> scroll.scrollTo(0, y));
         });
-    slider(g, "玻璃不透明度", "opacity", 48, 100, () -> updatePanels(scroll.getScrollY()));
-    slider(g, "模糊强度", "blur", 12, 35, () -> updatePanels(scroll.getScrollY()));
+    if (advancedVisual) {
+      Runnable refreshPreview =
+          () -> {
+            preview.invalidate();
+            updatePanels(scroll.getScrollY());
+          };
+      toggle(adv, "传感器视差", "tilt", this::motion);
+      toggle(adv, "关闭贴屏雨雪", "noWindow", null);
+      slider(adv, "液态玻璃 · 水滴折射", "lens", 75, 100, refreshPreview);
+      if (scene.quality == 3) {
+        text(adv, "静态画质已暂停天气动画，切换为非静态画质即可调节强度。", 13, SOFT);
+      } else {
+        slider(
+            adv,
+            "天气动画强度",
+            "motion",
+            70,
+            100,
+            () -> {
+              scene.invalidate();
+              refreshPreview.run();
+            });
+      }
+      slider(adv, "玻璃不透明度", "opacity", 48, 100, refreshPreview);
+      slider(adv, "模糊强度", "blur", 12, 35, refreshPreview);
+    }
   }
 
   void dragHandle(View handle, View item) {
@@ -1403,7 +1689,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
   void modules() {
     base("sub", "首页模块");
     String[] order = order();
-    Glass g = panel("开启即隐藏，长按模块名拖动排序");
+    Glass g = panel("关闭即隐藏，长按模块名拖动排序");
     LinearLayout list = new LinearLayout(this);
     list.setOrientation(LinearLayout.VERTICAL);
     g.addView(list, M, W);
@@ -1418,8 +1704,17 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     for (int i = 0; i < order.length; i++) {
       String k = order[i];
       LinearLayout l = row(list);
-      toggle(l, "隐藏" + modules[Integer.parseInt(k)], "hide" + k, null);
-      dragHandle(l.getChildAt(0), l);
+      l.setMinimumHeight(px(48));
+      TextView label = text(l, modules[Integer.parseInt(k)], 16, WHITE);
+      weight(label);
+      Controls.GlassSwitch sw =
+          new Controls.GlassSwitch(
+              this,
+              !p.getBoolean("hide" + k, false),
+              () -> p.edit().putBoolean("hide" + k, !p.getBoolean("hide" + k, false)).apply());
+      l.addView(sw);
+      l.setOnClickListener(v -> sw.performClick());
+      dragHandle(l, l);
     }
   }
 
@@ -1454,7 +1749,9 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     u.setSingleLine();
     u.setHint("https://");
     u.setText(p.getString("backup", ""));
+    Controls.styleInput(u, dp);
     g.addView(u, M, W);
+    gap(g, 6);
     action(
         g,
         "保存",
@@ -1475,7 +1772,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     logo.setImageResource(R.drawable.crystal);
     body.addView(logo, M, px(88));
     text(body, "乐游天气", 28, WHITE).setGravity(Gravity.CENTER);
-    text(body, "Leyo Weather   ·   v1.0.8", 15, WHITE).setGravity(Gravity.CENTER);
+    text(body, "Leyo Weather   ·   v1.2.3", 15, WHITE).setGravity(Gravity.CENTER);
     gap(body, 24);
     Glass g = panel("开发者");
     text(g, "By:Dons", 22, WHITE);
@@ -1506,20 +1803,8 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
             + " GeoNames（离线中文地名节选，CC BY 4.0）和系统地理编码。数据按 CC BY 4.0 署名，已作翻译、单位转换和可视化。免费 API 仅供非商业使用。",
         15,
         WHITE);
-    link(
-        g,
-        "Open-Meteo",
-        () ->
-            startActivity(
-                new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://open-meteo.com/"))));
-    link(
-        g,
-        "CC BY 4.0",
-        () ->
-            startActivity(
-                new Intent(
-                    Intent.ACTION_VIEW,
-                    android.net.Uri.parse("https://creativecommons.org/licenses/by/4.0/"))));
+    link(g, "Open-Meteo", () -> openPage("https://open-meteo.com/"));
+    link(g, "CC BY 4.0", () -> openPage("https://creativecommons.org/licenses/by/4.0/"));
     link(g, "GeoNames", () -> openPage("https://www.geonames.org/"));
   }
 
@@ -1539,25 +1824,35 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
   void widgets() {
     boolean returning = page.equals("widgetDetail");
     base("sub", "小组件中心");
-    Glass g = panel("");
     for (int k = 0; k < Widgets.types.length; k++) {
       int j = k;
-      link(
-          g,
-          Widgets.names[k],
-          () -> {
-            int[] ids = Widgets.ids(this, j);
-            if (ids.length < 2) {
-              custom(j, ids.length == 0 ? Widgets.defaults[j] : ids[0]);
+      int[] ids = Widgets.ids(this, j);
+      int previewId = ids.length == 0 ? Widgets.defaults[j] : ids[0];
+      Glass card = panel("");
+      LinearLayout head = row(card);
+      weight(text(head, Widgets.names[k] + (ids.length > 0 ? "  ·  已添加 " + ids.length : ""), 16, WHITE));
+      text(head, "编辑 ›", 14, ACCENT);
+      gap(card, 8);
+      int w = k < 3 ? 260 : 132, h = k == 0 || k == 3 ? 68 : 124;
+      FrameLayout box = new FrameLayout(this);
+      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(px(w), px(h));
+      lp.gravity = Gravity.CENTER_HORIZONTAL;
+      card.addView(box, lp);
+      box.addView(Widgets.views(this, j, previewId, w, h).apply(this, box));
+      card.setOnClickListener(
+          v -> {
+            int[] current = Widgets.ids(this, j);
+            if (current.length < 2) {
+              custom(j, current.length == 0 ? Widgets.defaults[j] : current[0]);
               return;
             }
-            java.util.Arrays.sort(ids);
-            String[] options = new String[ids.length + 1];
+            java.util.Arrays.sort(current);
+            String[] options = new String[current.length + 1];
             options[0] = "全部同款";
-            for (int i = 0; i < ids.length; i++) options[i + 1] = "桌面组件 " + (i + 1);
+            for (int i = 0; i < current.length; i++) options[i + 1] = "桌面组件 " + (i + 1);
             new GlassPrompt()
                 .setTitle(Widgets.names[j])
-                .setItems(options, (d, i) -> custom(j, i == 0 ? Widgets.defaults[j] : ids[i - 1]))
+                .setItems(options, (d, i) -> custom(j, i == 0 ? Widgets.defaults[j] : current[i - 1]))
                 .show();
           });
     }
@@ -1567,29 +1862,11 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     }
   }
 
-  int pictureId, pictureType;
-
-  protected void onActivityResult(int request, int result, Intent data) {
-    super.onActivityResult(request, result, data);
-    if (request == 33 && result == RESULT_OK && data != null && data.getData() != null) {
-      try {
-        int[] ids = Widgets.ids(this, pictureType);
-        int target =
-            ids.length == 1 && ids[0] == pictureId ? Widgets.defaults[pictureType] : pictureId;
-        Frost.save(this, target, data.getData());
-        Widgets.changed(this, pictureType, target, "picture");
-        custom(pictureType, pictureId);
-      } catch (Exception e) {
-        toast(e.getMessage());
-      }
-    }
-  }
-
   void custom(int k, int id) {
     if (!page.equals("widgetDetail")) widgetScroll = scroll.getScrollY();
     base("widgetDetail", Widgets.names[k]);
     String key = "w" + id;
-    int w = k < 3 ? 270 : 134, h = k == 0 || k == 3 || k == 4 ? 70 : 132;
+    int w = k < 3 ? 270 : 134, h = k == 0 || k == 3 ? 70 : 132;
     FrameLayout box = new FrameLayout(this);
     body.addView(
         box,
@@ -1660,18 +1937,6 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     slider(g, "字体", key + "font", Widgets.style(p, k, id, "font", 10), 18, redraw.apply("font"));
     if (k == 1 || k == 2)
       toggle(g, "紧凑布局", key + "compact", Widgets.compact(p, k, id), redraw.apply("compact"));
-    link(
-        g,
-        "选择本地图片制作磨砂背景",
-        () -> {
-          pictureId = id;
-          pictureType = k;
-          startActivityForResult(
-              new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                  .addCategory(Intent.CATEGORY_OPENABLE)
-                  .setType("image/*"),
-              33);
-        });
     action(g, "恢复默认", rebuild.apply("reset"));
     action(g, "返回小组件中心", this::widgets);
   }

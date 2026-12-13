@@ -173,7 +173,7 @@ class Scene extends View {
     prefs = Store.get(context).p;
     boolean auto = prefs.getBoolean("autoOutfit", true);
     int locked = auto ? 0 : prefs.getInt("heldOutfit", 0);
-    walker = f == null ? null : new Walker(f, prefs.getInt("person", 0), locked);
+    walker = f == null ? null : new Walker(context, f, prefs.getInt("person", 0), locked);
     if (!auto && locked == 0 && walker != null)
       prefs.edit().putInt("heldOutfit", walker.style + 1).apply();
     quality = prefs.getInt("quality", 1);
@@ -362,8 +362,29 @@ class Scene extends View {
       }
       p.setAlpha(255);
     }
-    if (showWalker && walker != null)
-      walker.draw(c, w, h, prefs.getInt("motion", 70) / 70f, quality == 3);
+    if (showWalker && walker != null) {
+      // Soft atmospheric foreground shoreline knoll grounding the traveller in the landscape
+      float kx = w * .79f, ky = h * .562f;
+      p.setStyle(Paint.Style.FILL);
+      p.setShader(
+          new RadialGradient(
+              kx,
+              ky + h * .025f,
+              w * .36f,
+              new int[] {
+                blend(water, horizon, snowing ? .35f : .14f),
+                blend(water, 0xff051018, .35f) & 0x00ffffff | 0xc8000000,
+                0x00000000
+              },
+              new float[] {0f, .52f, 1f},
+              Shader.TileMode.CLAMP));
+      c.save();
+      c.scale(1f, .24f, kx, ky);
+      c.drawCircle(kx, ky, w * .36f, p);
+      c.restore();
+      p.setShader(null);
+      walker.draw(c, w, h, prefs.getInt("motion", 70) / 70f, quality == 3, horizon, water);
+    }
     if (storm && t % 23 > 22.65) {
       p.setColor(0xbbe0edff);
       float x = w * .77f;
