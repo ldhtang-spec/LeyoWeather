@@ -1,0 +1,1223 @@
+package com.leyou.weather;
+
+import static com.leyou.weather.Forecast.*;
+import static com.leyou.weather.Meteo.*;
+import static java.lang.Math.*;
+
+import android.Manifest;
+import android.app.*;
+import android.content.*;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.hardware.*;
+import android.location.*;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+import java.time.*;
+import java.time.format.*;
+import java.util.*;
+import org.json.*;
+
+public class MainActivity extends Activity implements LocationListener, SensorEventListener {
+  Store db;
+  SharedPreferences p;
+  Forecast f;
+  Scene scene;
+  float dp;
+  LinearLayout body, bar;
+  ScrollView scroll;
+  FrameLayout root;
+  String page = "home", message = "";
+  TextView status, headline;
+  int top, bottom, token;
+  boolean busy, foreground, locating;
+  android.net.ConnectivityManager.NetworkCallback reconnect;
+  final Handler handler = new Handler(Looper.getMainLooper());
+  final String[] modules = {"逐小时预报", "多日预报", "降水趋势", "空气质量", "风与大气", "日月轨迹", "今日生活指南"};
+  static final int WHITE = Color.WHITE, SOFT = 0xffd5eaff, ACCENT = 0xffaeecff;
+  static final int M = -1, W = -2;
+
+  int px(int v) {
+    return Math.round(dp * v);
+  }
+
+  String temp(double n) {
+    return Meteo.temp(n, p.getBoolean("F", false));
+  }
+
+  String wind(double n) {
+    return p.getBoolean("ms", false) ? num(n / 3.6) + " m/s" : num(n) + " km/h";
+  }
+
+  String clock(LocalTime t) {
+    return t.format(
+        DateTimeFormatter.ofPattern(p.getBoolean("12", false) ? "ah:mm" : "HH:mm", Locale.CHINA));
+  }
+
+  int days() {
+    return p.getBoolean("long", false) ? 15 : 7;
+  }
+
+  TextView text(ViewGroup g, String s, int size, int color) {
+    TextView t = new TextView(this);
+    t.setText(s);
+    t.setTextSize(size);
+    t.setTextColor(color);
+    t.setIncludeFontPadding(false);
+    t.setShadowLayer(6, 0, 2, 0x46001735);
+    t.setGravity(Gravity.CENTER_VERTICAL);
+    t.setPadding(0, px(4), 0, px(4));
+    g.addView(
+        t,
+        new LinearLayout.LayoutParams(
+            g instanceof LinearLayout l && l.getOrientation() == 0 ? W : M, W));
+    return t;
+  }
+
+  void weight(View v) {
+    v.setLayoutParams(new LinearLayout.LayoutParams(0, W, 1));
+  }
+
+  LinearLayout row(ViewGroup g) {
+    LinearLayout l = new LinearLayout(this);
+    l.setGravity(Gravity.CENTER_VERTICAL);
+    g.addView(l, M, W);
+    return l;
+  }
+
+  TextView action(ViewGroup g, String s, Runnable r) {
+    TextView t = text(g, s, 16, WHITE);
+    t.setMinHeight(px(48));
+    t.setGravity(Gravity.CENTER);
+    t.setPadding(px(9), px(6), px(9), px(6));
+    t.setBackground(
+        new RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x44ffffff),
+            null,
+            new ColorDrawable(Color.WHITE)));
+    t.setOnClickListener(v -> r.run());
+    return t;
+  }
+
+  void link(ViewGroup g, String title, Runnable r) {
+    LinearLayout l = row(g);
+    TextView t = text(l, title, 16, WHITE);
+    weight(t);
+    t.setMinHeight(px(49));
+    text(l, "›", 23, SOFT);
+    l.setOnClickListener(v -> r.run());
+  }
+
+  Glass panel(String label) {
+    Glass l = new Glass(scene);
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(M, W);
+    lp.bottomMargin = px(14);
+    body.addView(l, lp);
+    if (!label.isEmpty()) {
+      TextView t = text(l, label, 13, SOFT);
+      t.setLetterSpacing(.07f);
+      t.setPadding(0, 0, 0, px(9));
+    }
+    return l;
+  }
+
+  void gap(ViewGroup g, int h) {
+    g.addView(new Space(this), 1, px(h));
+  }
+
+  void note(String s) {
+    message = s;
+    if (status != null) {
+      status.setVisibility(0);
+      status.setText(s);
+    }
+  }
+
+  void toast(String s) {
+    Toast.makeText(this, s, Toast.LENGTH_LONG).show();
+  }
+
+  boolean granted() {
+    return checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == 0;
+  }
+
+  protected void onCreate(Bundle b) {
+    super.onCreate(b);
+    dp = getResources().getDisplayMetrics().density;
+    db = Store.get(this);
+    p = db.p;
+    getWindow().getDecorView().setSystemUiVisibility(1792);
+    root = new FrameLayout(this);
+    setContentView(root);
+    top = px(26);
+    bottom = px(18);
+    root.setOnApplyWindowInsetsListener(
+        (v, i) -> {
+          top = i.getSystemWindowInsetTop();
+          bottom = i.getSystemWindowInsetBottom();
+          insets();
+          return i;
+        });
+    if (Build.VERSION.SDK_INT >= 33)
+      getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, this::back);
+    Updates.schedule(this);
+    reconnect =
+        new android.net.ConnectivityManager.NetworkCallback() {
+          public void onAvailable(android.net.Network network) {
+            handler.post(
+                () -> {
+                  if (foreground
+                      && !busy
+                      && page.equals("home")
+                      && p.getInt("interval", 30) > 0
+                      && (f == null || f.stale() || message.startsWith("更新失败"))) refresh(false);
+                });
+          }
+        };
+    getSystemService(android.net.ConnectivityManager.class)
+        .registerDefaultNetworkCallback(reconnect);
+    if (db.active().isEmpty()) {
+      if (p.getBoolean("asked", false)) cities();
+      else intro();
+    } else {
+      home();
+      if (db.active().equals("gps")
+          && granted()
+          && System.currentTimeMillis() - db.city("gps").optLong("stamp") > 1800000) locate();
+      else if (f == null || p.getInt("interval", 30) > 0) refresh(false);
+    }
+  }
+
+  void insets() {
+    if (bar == null) return;
+    bar.setPadding(px(12), top + px(4), px(12), px(5));
+    body.setPadding(px(16), top + px(71), px(16), bottom + px(28));
+  }
+
+  protected void onResume() {
+    super.onResume();
+    foreground = true;
+    motion();
+    handler.postDelayed(tick, 60000);
+  }
+
+  final Runnable tick =
+      new Runnable() {
+        public void run() {
+          if (foreground) {
+            if (page.equals("home")
+                && p.getInt("interval", 30) > 0
+                && !busy
+                && (f == null
+                    || System.currentTimeMillis() - f.raw.optLong("saved")
+                        >= p.getInt("interval", 30) * 60000L)) refresh(false);
+            handler.postDelayed(this, 60000);
+          }
+        }
+      };
+
+  protected void onPause() {
+    if (locating) stopLocation();
+    foreground = false;
+    motion();
+    handler.removeCallbacks(tick);
+    super.onPause();
+  }
+
+  protected void onDestroy() {
+    if (reconnect != null)
+      getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(reconnect);
+    handler.removeCallbacksAndMessages(null);
+    stopLocation();
+    super.onDestroy();
+  }
+
+  void motion() {
+    SensorManager sm = getSystemService(SensorManager.class);
+    sm.unregisterListener(this);
+    if (scene != null) {
+      scene.running = foreground;
+      scene.invalidate();
+      if (foreground && scene.quality < 3 && p.getBoolean("tilt", false)) {
+        Sensor s = sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR);
+        if (s != null) sm.registerListener(this, s, SensorManager.SENSOR_DELAY_UI);
+      }
+    }
+  }
+
+  public void onAccuracyChanged(Sensor s, int i) {}
+
+  public void onSensorChanged(SensorEvent e) {
+    scene.tilt = .9f * scene.tilt + max(-1f, min(1f, e.values[1] * 5)) * dp;
+  }
+
+  public void onBackPressed() {
+    back();
+  }
+
+  void back() {
+    if (page.equals("home")
+        || page.equals("intro")
+        || page.equals("cities") && db.active().isEmpty()) finish();
+    else if (page.equals("sub")) settings();
+    else home();
+  }
+
+  void base(String name, String title) {
+    page = name;
+    status = null;
+    if (scene != null) scene.running = false;
+    root.removeAllViews();
+    scene = new Scene(this, f);
+    scene.showWalker = name.equals("home");
+    root.addView(scene, M, M);
+    motion();
+    scroll = new ScrollView(this);
+    scroll.setVerticalScrollBarEnabled(false);
+    body = new LinearLayout(this);
+    body.setOrientation(1);
+    scroll.addView(body, M, W);
+    root.addView(scroll, M, M);
+    bar = new LinearLayout(this);
+    bar.setGravity(Gravity.CENTER_VERTICAL);
+    if (scene.showWalker
+        && f != null
+        && (scene.rain || scene.snowing)
+        && !p.getBoolean("noWindow", false)) {
+      scene.foregroundWeather = new WindowWeather(scene, f);
+      root.addView(scene.foregroundWeather, M, M);
+    }
+    root.addView(bar, M, W);
+    insets();
+    boolean main = name.equals("home");
+    if (name.equals("intro")) bar.setVisibility(View.GONE);
+    else if (!main) action(bar, "‹", this::back).setTextSize(32);
+    else action(bar, "☰", this::cities).setContentDescription("城市管理");
+    headline = text(bar, title, 17, WHITE);
+    weight(headline);
+    headline.setSingleLine();
+    headline.setEllipsize(android.text.TextUtils.TruncateAt.END);
+    if (main) {
+      headline.setOnClickListener(v -> cities());
+      action(bar, "↻", () -> refresh(true)).setTextSize(25);
+      action(bar, "•••", this::settings).setContentDescription("设置");
+    }
+    scroll.setOnScrollChangeListener(
+        (v, x, y, ox, oy) -> {
+          scene.shift = min(px(44), y * .12f);
+          scene.invalidate();
+          for (int z = 0; z < body.getChildCount(); z++) {
+            View child = body.getChildAt(z);
+            if (child instanceof Glass
+                && child.getTop() < y + v.getHeight()
+                && child.getBottom() > y) child.invalidate();
+          }
+          float u = min(1, y / (150 * dp));
+          bar.setBackgroundColor(Color.argb((int) (230 * u), 10, 34, 61));
+          if (main && f != null)
+            headline.setText(
+                title + (u >= 1 ? "   " + temp(f.n("temperature_2m")) + " " + sky(f.code) : ""));
+        });
+    if (scene.quality != 3 && p.getInt("motion", 70) > 0) {
+      body.setAlpha(.2f);
+      body.animate().alpha(1).setDuration(260).start();
+    }
+  }
+
+  float sx, sy;
+  boolean swipe;
+
+  public boolean dispatchTouchEvent(MotionEvent e) {
+    if (page.equals("home")) {
+      if (e.getAction() == 0) {
+        sx = e.getX();
+        sy = e.getY();
+        swipe = scroll.getScrollY() == 0 && sy < root.getHeight() * .56f;
+      }
+      float dx = e.getX() - sx, dy = e.getY() - sy;
+      if (e.getAction() == 1
+          && scene.walker != null
+          && scroll.getScrollY() == 0
+          && abs(dx) + abs(dy) < px(14)
+          && sx > root.getWidth() * .65f
+          && sy > root.getHeight() * .405f
+          && sy < root.getHeight() * .578f) {
+        new AlertDialog.Builder(this)
+            .setTitle("今日穿搭  ·  体感 " + temp(f.n("apparent_temperature")))
+            .setMessage(scene.walker.outfit + "。\n\n根据当前体感温度、天气和风速推算，仅供参考。")
+            .setPositiveButton("知道了", null)
+            .show();
+        return true;
+      }
+      if (swipe && e.getAction() == 1) {
+        if (abs(dx) > px(78) && abs(dx) > abs(dy) * 1.5) {
+          JSONArray arr = db.cities();
+          int n = arr.length();
+          if (n > 1)
+            for (int j = 0; j < n; j++)
+              if (arr.optJSONObject(j).optString("id").equals(db.active())) {
+                choose(arr.optJSONObject((j + (dx < 0 ? 1 : n - 1)) % n));
+                return true;
+              }
+        }
+        if (dy > px(90) && dy > abs(dx) * 1.6) {
+          refresh(true);
+          return true;
+        }
+      }
+    }
+    return super.dispatchTouchEvent(e);
+  }
+
+  void intro() {
+    base("intro", "");
+    gap(body, 40);
+    ImageView logo = new ImageView(this);
+    logo.setImageResource(R.drawable.crystal);
+    body.addView(logo, M, px(96));
+    text(body, "乐游天气", 31, WHITE).setGravity(17);
+    text(body, "L E Y O    W E A T H E R", 12, WHITE).setGravity(17);
+    gap(body, 86);
+    Glass g = panel("从你所在的地方开始");
+    text(g, "仅在使用时获取位置，用于查询当地天气和地名。天气服务会收到约 0.001° 精度的坐标。你也可以手动选择城市。", 15, WHITE);
+    action(g, "使用当前位置", this::locate).setTextColor(ACCENT);
+    action(g, "搜索城市或输入坐标", this::cities);
+  }
+
+  void home() {
+    if (db.active().isEmpty()) {
+      cities();
+      return;
+    }
+    f = db.cached(db.active());
+    JSONObject city = db.city(db.active());
+    String title = city.optString("title");
+    base("home", (db.active().equals("gps") ? "⌖  " : "") + title);
+    if (f == null) {
+      gap(body, 112);
+      Glass g = panel("乐游天气");
+      status = text(g, message.isEmpty() ? "正在获取天气…" : message, 16, WHITE);
+      action(g, "重新获取", () -> refresh(true));
+      action(g, "管理城市", this::cities);
+      action(g, "网络诊断", this::diagnose);
+      return;
+    }
+    LinearLayout hero = new LinearLayout(this);
+    hero.setOrientation(1);
+    hero.setPadding(px(10), 0, px(4), 0);
+    body.addView(hero, M, W);
+    hero.setMinimumHeight(
+        max(
+            px(286),
+            (int) (getResources().getDisplayMetrics().heightPixels * .595f) - top - px(71)));
+    text(hero, sky(f.code) + "   ·   体感 " + temp(f.n("apparent_temperature")), 18, WHITE);
+    TextView big = text(hero, temp(f.n("temperature_2m")), 106, WHITE);
+    big.setTypeface(Typeface.create("sans-serif-thin", 0));
+    big.setLetterSpacing(-.055f);
+    big.setSingleLine();
+    big.setAutoSizeTextTypeUniformWithConfiguration(52, 110, 2, 2);
+    big.setHeight(px(134));
+    text(
+        hero,
+        "最高 "
+            + temp(f.day("temperature_2m_max", 0))
+            + "     最低 "
+            + temp(f.day("temperature_2m_min", 0)),
+        17,
+        WHITE);
+    status =
+        text(
+            hero,
+            (f.stale() ? "已过期 · " : "")
+                + f.time.toLocalDate().toString().substring(5)
+                + "  "
+                + clock(f.time.toLocalTime())
+                + "  ·  模型估算",
+            13,
+            WHITE);
+    if (!message.isEmpty()) text(hero, message, 13, WHITE);
+    if (p.getBoolean("lunar", false)) text(hero, Widgets.lunar(), 14, WHITE);
+    for (String k : order()) if (!p.getBoolean("hide" + k, false)) module(Integer.parseInt(k));
+    text(body, "Open-Meteo  ·  Best Match    /    当地时间 " + f.zone, 12, SOFT);
+    link(body, "数据来源与授权", this::about);
+  }
+
+  String[] order() {
+    return p.getString("order", "0,1,2,3,4,5,6").split(",");
+  }
+
+  void module(int k) {
+    Glass g =
+        panel(
+            modules[k]
+                + (k == 0 || k == 2 ? "   /   48 小时" : k == 1 ? "   /   " + days() + " 天" : ""));
+    if (k == 0 || k == 2) {
+      HorizontalScrollView hs = new HorizontalScrollView(this);
+      hs.setHorizontalScrollBarEnabled(false);
+      hs.addView(new Plot(this, k == 0 ? 0 : 1), px(66 * 48), px(166));
+      g.addView(hs, M, px(166));
+      if (k == 0)
+        text(
+            g,
+            "日出 " + f.sun("sunrise", 0) + "     日落 " + f.sun("sunset", 0) + "    ·    轻触查看详情",
+            12,
+            SOFT);
+    } else if (k == 1) {
+      for (int j = 0; j < days(); j++) {
+        int i = j;
+        LinearLayout l = row(g);
+        l.setMinimumHeight(px(46));
+        String day =
+            LocalDate.parse(at(f.d, "time", i))
+                .format(DateTimeFormatter.ofPattern("E", Locale.CHINA));
+        text(l, i == 0 ? "今天" : day, 15, WHITE).setMinWidth(px(38));
+        l.addView(new Plot(this, 100 + i), px(37), px(34));
+        text(l, num(f.day("precipitation_probability_max", i)) + "%", 12, ACCENT)
+            .setMinWidth(px(43));
+        TextView lo = text(l, temp(f.day("temperature_2m_min", i)), 15, SOFT);
+        lo.setGravity(17);
+        lo.setMinWidth(px(39));
+        Plot line = new Plot(this, 10 + i);
+        l.addView(line, new LinearLayout.LayoutParams(0, px(34), 1));
+        TextView hi = text(l, temp(f.day("temperature_2m_max", i)), 15, WHITE);
+        hi.setGravity(17);
+        hi.setMinWidth(px(41));
+        l.setOnClickListener(v -> dayInfo(i));
+      }
+      action(
+          g,
+          days() == 7 ? "查看 15 天  ﹀" : "收起  ︿",
+          () -> {
+            p.edit().putBoolean("long", days() == 7).apply();
+            int y = scroll.getScrollY();
+            home();
+            scroll.post(() -> scroll.scrollTo(0, y));
+          });
+    } else if (k == 3) {
+      JSONObject air = f.raw.optJSONObject("air");
+      if (air == null) {
+        text(g, "暂未取得空气数据", 15, WHITE);
+        return;
+      }
+      text(g, air.optString("us_aqi") + "   US AQI", 28, WHITE);
+      text(g, "CAMS · " + air.optString("time").replace('T', ' ') + "  /  μg/m³", 12, SOFT);
+      String[] names = {"PM2.5", "PM10", "臭氧", "二氧化氮", "二氧化硫", "一氧化碳"};
+      int j = 0;
+      for (String key :
+          "pm2_5 pm10 ozone nitrogen_dioxide sulphur_dioxide carbon_monoxide".split(" "))
+        metric(g, names[j++], air.isNull(key) ? "—" : air.optString(key));
+    } else if (k == 4) {
+      int i = max(0, f.start - (f.time.getMinute() == 0 ? 0 : 1));
+      double vis = f.hour("visibility", i);
+      metric(g, "风向与风速", dir(f.n("wind_direction_10m")) + "风  " + wind(f.n("wind_speed_10m")));
+      metric(g, "阵风", wind(f.n("wind_gusts_10m")));
+      metric(g, "湿度", num(f.n("relative_humidity_2m")) + "%");
+      metric(g, "地面气压", num(f.n("surface_pressure")) + " hPa");
+      metric(g, "云量", num(f.n("cloud_cover")) + "%");
+      metric(
+          g,
+          "能见度",
+          p.getBoolean("mile", false) ? num(vis / 1609.34) + " mi" : num(vis / 1000) + " km");
+      metric(g, "紫外线指数", at(f.h, "uv_index", i));
+      metric(g, "露点", temp(f.hour("dew_point_2m", i)));
+      metric(g, "降水", f.c.optString("precipitation") + " mm");
+      metric(g, "降雪", f.c.optString("snowfall") + " cm");
+      metric(g, "积雪深度", num(100 * f.hour("snow_depth", i)) + " cm");
+    } else if (k == 5) {
+      g.addView(new Plot(this, 2), M, px(84));
+      metric(g, "日出 " + f.sun("sunrise", 0), "日落 " + f.sun("sunset", 0));
+      double a = age(Instant.now());
+      metric(g, "白昼", num(f.day("daylight_duration", 0) / 60) + " 分钟");
+      metric(g, moon(a), "月龄 " + num(a) + " 天");
+    } else {
+      double t = f.n("apparent_temperature"), u = f.hour("uv_index", max(0, f.start - 1));
+      boolean wet = f.day("precipitation_probability_max", 0) >= 40 || f.n("precipitation") > 0;
+      text(g, "本地计算，仅供参考，非官方预警", 13, ACCENT);
+      text(g, "穿衣  ·  " + scene.walker.outfit, 15, WHITE);
+      metric(g, "雨具", wet ? "随身带伞" : "降水风险较低");
+      metric(g, "洗车", wet || f.day("precipitation_probability_max", 1) > 45 ? "建议推迟" : "可安排");
+      metric(
+          g,
+          "运动",
+          wet
+                  || t < -10
+                  || t > 32
+                  || f.raw.optJSONObject("air") != null
+                      && f.raw.optJSONObject("air").optInt("us_aqi") > 100
+              ? "优先室内"
+              : "可适量户外活动");
+      metric(g, "防晒", u >= 3 ? "注意遮阳" : "常规防护");
+      metric(g, "晾晒", wet || f.n("relative_humidity_2m") > 80 ? "优先室内" : "可户外晾晒");
+      metric(
+          g,
+          "出行",
+          t < 2 && wet ? "留意道路结冰" : t > 32 ? "注意防暑补水" : t < 0 ? "低温注意保暖" : wet ? "路滑慢行" : "关注沿途天气");
+    }
+  }
+
+  void metric(LinearLayout g, String a, String b) {
+    LinearLayout l = row(g);
+    weight(text(l, a, 15, SOFT));
+    text(l, b, 15, WHITE);
+  }
+
+  void hourInfo(int j) {
+    int i = f.start + j;
+    new AlertDialog.Builder(this)
+        .setTitle(at(f.h, "time", i).replace('T', ' '))
+        .setMessage(
+            sky((int) f.hour("weather_code", i))
+                + "   "
+                + temp(f.hour("temperature_2m", i))
+                + "\n风速  "
+                + wind(f.hour("wind_speed_10m", i))
+                + "\n降水概率  "
+                + num(f.hour("precipitation_probability", i))
+                + "%\n降水量  "
+                + at(f.h, "precipitation", i)
+                + " mm")
+        .setPositiveButton("知道了", null)
+        .show();
+  }
+
+  void dayInfo(int i) {
+    base("detail", at(f.d, "time", i));
+    Glass g = panel("当地时间");
+    text(
+        g,
+        sky((int) f.day("weather_code", i))
+            + "   "
+            + temp(f.day("temperature_2m_min", i))
+            + " ~ "
+            + temp(f.day("temperature_2m_max", i)),
+        25,
+        WHITE);
+    metric(
+        g,
+        "主导风向 · 最大风速",
+        dir(f.day("wind_direction_10m_dominant", i)) + "风 " + wind(f.day("wind_speed_10m_max", i)));
+    metric(g, "日出 " + f.sun("sunrise", i), "日落 " + f.sun("sunset", i));
+    g = panel("分时天气    /    降水概率");
+    for (int j = 0; j < f.h.optJSONArray("time").length(); j++)
+      if (at(f.h, "time", j).startsWith(at(f.d, "time", i)))
+        metric(
+            g,
+            (f.hour("is_day", j) == 1 ? "昼 " : "夜 ") + at(f.h, "time", j).substring(11),
+            sky((int) f.hour("weather_code", j))
+                + "   "
+                + temp(f.hour("temperature_2m", j))
+                + "    "
+                + num(f.hour("precipitation_probability", j))
+                + "%");
+  }
+
+  void refresh(boolean force) {
+    String id = db.active();
+    if (id.isEmpty() || busy && force) return;
+    int seq = ++token;
+    busy = true;
+    note("正在更新…");
+    Store.pool.execute(
+        () -> {
+          String error = "";
+          try {
+            db.refresh(id, force);
+            Widgets.all(this);
+          } catch (Exception e) {
+            error = "更新失败 · " + e.getMessage();
+          }
+          String msg = error;
+          runOnUiThread(
+              () -> {
+                if (isDestroyed() || seq != token) return;
+                busy = false;
+                message = msg;
+                if (page.equals("home") && db.active().equals(id)) {
+                  int y = scroll.getScrollY();
+                  home();
+                  scroll.post(() -> scroll.scrollTo(0, y));
+                } else if (page.equals("diag")) diagnose();
+              });
+        });
+  }
+
+  void choose(JSONObject o) {
+    try {
+      db.select(o);
+      message = "";
+      home();
+      if (f == null || p.getInt("interval", 30) > 0) refresh(false);
+      else Widgets.all(this);
+    } catch (Exception ex) {
+      toast(ex.toString());
+    }
+  }
+
+  void cities() {
+    p.edit().putBoolean("asked", true).apply();
+    base("cities", "城市管理");
+    Glass g = panel("自动定位");
+    action(g, "获取当前位置", this::locate);
+    status = text(g, message, 14, ACCENT);
+    status.setVisibility(message.isEmpty() ? 8 : 0);
+    g = panel("城市、拼音或经纬度");
+    EditText q = new EditText(this);
+    q.setSingleLine();
+    q.setHint("城市名或 纬度,经度");
+    q.setTextSize(16);
+    g.addView(q, M, W);
+    Glass results = g;
+    LinearLayout list = new LinearLayout(this);
+    list.setOrientation(1);
+    Runnable search =
+        () -> {
+          String s = q.getText().toString().trim();
+          if (s.isEmpty()) return;
+          list.removeAllViews();
+          double[] pair = coords(s);
+          if (pair != null) {
+            try {
+              choose(Store.place("", pair[0], pair[1], false));
+            } catch (Exception ignored) {
+            }
+            return;
+          }
+          note("正在搜索…");
+          Store.pool.execute(
+              () -> {
+                try {
+                  JSONArray arr =
+                      db.provider
+                          .fetch("search", "language=zh&count=12&name=" + android.net.Uri.encode(s))
+                          .optJSONArray("results");
+                  runOnUiThread(
+                      () -> {
+                        if (!results.isAttachedToWindow()) return;
+                        list.removeAllViews();
+                        note(arr == null || arr.length() == 0 ? "没有匹配结果，请尝试拼音或坐标" : "选择地点即可保存");
+                        if (arr != null)
+                          for (int i = 0; i < arr.length(); i++) {
+                            JSONObject r = arr.optJSONObject(i);
+                            link(
+                                list,
+                                r.optString("name")
+                                    + "  ·  "
+                                    + r.optString("admin1")
+                                    + " "
+                                    + r.optString("country"),
+                                () -> {
+                                  try {
+                                    choose(
+                                        Store.place(
+                                            r.getString("name"),
+                                            r.getDouble("latitude"),
+                                            r.getDouble("longitude"),
+                                            false));
+                                  } catch (Exception e) {
+                                    toast(e.getMessage());
+                                  }
+                                });
+                          }
+                      });
+                } catch (Exception e) {
+                  runOnUiThread(
+                      () -> {
+                        if (results.isAttachedToWindow()) note("搜索失败 · " + e.getMessage());
+                      });
+                }
+              });
+        };
+    action(g, "搜索", search);
+    q.setOnEditorActionListener(
+        (v, id, e) -> {
+          search.run();
+          return true;
+        });
+    g.addView(list, M, W);
+    JSONArray arr = db.cities();
+    if (arr.length() == 0) return;
+    g = panel("我的收藏    /    点击切换");
+    for (int i = 0; i < arr.length(); i++) {
+      int j = i;
+      JSONObject x = arr.optJSONObject(i);
+      String id = x.optString("id");
+      LinearLayout l = row(g);
+      weight(
+          action(l, (id.equals(db.active()) ? "●  " : "") + x.optString("title"), () -> choose(x)));
+      if (i > 0)
+        action(
+            l,
+            "↑",
+            () -> {
+              try {
+                arr.put(j, arr.get(j - 1));
+                arr.put(j - 1, x);
+                p.edit().putString("cities", arr.toString()).apply();
+                cities();
+              } catch (Exception ignored) {
+              }
+            });
+      action(
+          l,
+          "移除",
+          () ->
+              new AlertDialog.Builder(this)
+                  .setMessage("移除 " + x.optString("title") + "？")
+                  .setPositiveButton(
+                      "移除",
+                      (d, b) -> {
+                        arr.remove(j);
+                        p.edit().putString("cities", arr.toString()).apply();
+                        if (id.equals(db.active()))
+                          p.edit()
+                              .putString(
+                                  "active",
+                                  arr.length() > 0 ? arr.optJSONObject(0).optString("id") : "")
+                              .apply();
+                        db.getWritableDatabase()
+                            .delete("forecast", "id=?", new String[] {x.optString("pair")});
+                        Widgets.all(this);
+                        cities();
+                      })
+                  .setNegativeButton("取消", null)
+                  .show());
+      if (id.equals("gps"))
+        text(
+            g,
+            "定位于 "
+                + new java.text.SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
+                    .format(new Date(x.optLong("stamp"))),
+            12,
+            SOFT);
+    }
+  }
+
+  void locate() {
+    p.edit().putBoolean("asked", true).apply();
+    if (!granted()) {
+      requestPermissions(
+          new String[] {
+            Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION
+          },
+          1);
+      return;
+    }
+    stopLocation();
+    note("正在定位…");
+    LocationManager lm = getSystemService(LocationManager.class);
+    Location best = null;
+    for (String k : new String[] {"network", "gps", "passive"})
+      try {
+        Location l = lm.getLastKnownLocation(k);
+        if (l != null
+            && l.getTime() > System.currentTimeMillis() - 900000
+            && (best == null || best.getTime() < l.getTime())) best = l;
+      } catch (Exception ignored) {
+      }
+    if (best != null) {
+      onLocationChanged(best);
+      return;
+    }
+    for (String k : new String[] {"network", "gps"})
+      try {
+        if (lm.isProviderEnabled(k)) {
+          lm.requestLocationUpdates(k, 0, 0, this);
+          locating = true;
+        }
+      } catch (Exception ignored) {
+      }
+    if (!locating) failed("没有可用的位置服务，请开启定位或手动选择");
+    else handler.postDelayed(timeout, 16000);
+  }
+
+  final Runnable timeout = () -> failed("定位超时，请重试或手动选择");
+
+  void stopLocation() {
+    handler.removeCallbacks(timeout);
+    if (locating) getSystemService(LocationManager.class).removeUpdates(this);
+    locating = false;
+  }
+
+  void failed(String why) {
+    stopLocation();
+    message = why;
+    if (db.active().isEmpty()) cities();
+    else {
+      home();
+      toast(why);
+    }
+  }
+
+  public void onRequestPermissionsResult(int code, String[] keys, int[] res) {
+    super.onRequestPermissionsResult(code, keys, res);
+    if (code == 1) {
+      if (granted()) locate();
+      else failed("未授权定位，请手动选择城市");
+    }
+  }
+
+  public void onStatusChanged(String provider, int status, Bundle b) {}
+
+  public void onProviderEnabled(String provider) {}
+
+  public void onProviderDisabled(String provider) {}
+
+  public void onLocationChanged(Location l) {
+    stopLocation();
+    note("正在解析地名…");
+    double lat = l.getLatitude(), lon = l.getLongitude();
+    Store.pool.execute(
+        () -> {
+          String name = "";
+          try {
+            List<Address> aa = new Geocoder(this, Locale.CHINA).getFromLocation(lat, lon, 1);
+            if (aa != null && !aa.isEmpty()) {
+              Address a = aa.get(0);
+              name =
+                  Objects.toString(a.getLocality(), "")
+                      + " "
+                      + Objects.toString(
+                          a.getSubLocality(), Objects.toString(a.getSubAdminArea(), ""));
+            }
+          } catch (Exception ignored) {
+          }
+          try {
+            JSONObject city = Store.place(name.trim(), lat, lon, true).put("stamp", l.getTime());
+            runOnUiThread(
+                () -> {
+                  if (!isDestroyed()) choose(city);
+                });
+          } catch (Exception e) {
+            runOnUiThread(() -> failed("定位结果无效"));
+          }
+        });
+  }
+
+  void toggle(LinearLayout g, String title, String key, Runnable next) {
+    Switch s = new Switch(this);
+    s.setText(title);
+    s.setTextColor(WHITE);
+    s.setTextSize(16);
+    s.setMinHeight(px(48));
+    s.setChecked(p.getBoolean(key, false));
+    g.addView(s, M, W);
+    s.setOnCheckedChangeListener(
+        (v, on) -> {
+          p.edit().putBoolean(key, on).apply();
+          if (next != null) next.run();
+        });
+  }
+
+  void pick(LinearLayout g, String title, String key, String[] options, int def, Runnable next) {
+    link(
+        g,
+        title + "   ·   " + options[p.getInt(key, def)],
+        () ->
+            new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setItems(
+                    options,
+                    (d, i) -> {
+                      p.edit().putInt(key, i).apply();
+                      next.run();
+                    })
+                .show());
+  }
+
+  void slider(LinearLayout g, String title, String key, int def, int max, Runnable next) {
+    TextView t = text(g, title + "   " + p.getInt(key, def), 15, WHITE);
+    SeekBar s = new SeekBar(this);
+    s.setMax(max);
+    s.setProgress(p.getInt(key, def));
+    g.addView(s, M, px(40));
+    s.setOnSeekBarChangeListener(
+        new SeekBar.OnSeekBarChangeListener() {
+          public void onProgressChanged(SeekBar b, int i, boolean user) {
+            p.edit().putInt(key, i).apply();
+            t.setText(title + "   " + i);
+            g.invalidate();
+            if (next != null) next.run();
+          }
+
+          public void onStartTrackingTouch(SeekBar b) {}
+
+          public void onStopTrackingTouch(SeekBar b) {}
+        });
+  }
+
+  void settings() {
+    base("settings", "设置");
+    Glass g = panel("地点与数据");
+    link(g, "城市与定位", this::cities);
+    link(g, "天气数据源与网络诊断", this::diagnose);
+    int interval = p.getInt("interval", 30);
+    link(
+        g,
+        "刷新频率   ·   " + (interval == 0 ? "手动" : interval + " 分钟"),
+        () ->
+            new AlertDialog.Builder(this)
+                .setItems(
+                    new String[] {"手动", "15 分钟", "30 分钟", "60 分钟", "120 分钟"},
+                    (d, i) -> {
+                      p.edit().putInt("interval", new int[] {0, 15, 30, 60, 120}[i]).apply();
+                      Updates.schedule(this);
+                      settings();
+                    })
+                .show());
+    link(g, "天气提醒", this::alerts);
+    g = panel("个性化");
+    link(g, "主题、玻璃与动态场景", this::theme);
+    link(g, "首页模块管理", this::modules);
+    link(g, "小组件中心", this::widgets);
+    g = panel("显示单位");
+    toggle(g, "华氏度", "F", () -> Widgets.all(this));
+    toggle(g, "12 小时制", "12", null);
+    toggle(g, "风速使用米/秒", "ms", null);
+    toggle(g, "距离使用英里", "mile", null);
+    toggle(g, "显示农历（设备日期）", "lunar", () -> Widgets.all(this));
+    g = panel("本机存储");
+    link(g, "隐私、数据来源与关于", this::about);
+    link(
+        g,
+        "清空天气缓存",
+        () ->
+            new AlertDialog.Builder(this)
+                .setMessage("清除后需要联网刷新。")
+                .setPositiveButton(
+                    "清空",
+                    (d, i) -> {
+                      db.getWritableDatabase().delete("forecast", null, null);
+                      f = null;
+                      Widgets.all(this);
+                      toast("已清空");
+                    })
+                .setNegativeButton("取消", null)
+                .show());
+  }
+
+  void theme() {
+    base("sub", "视觉与动效");
+    Glass g = panel("外观");
+    pick(g, "主题", "theme", new String[] {"自然原境", "极冰透明", "暗夜黑晶", "极光幻彩"}, 0, this::theme);
+    pick(g, "昼夜", "light", new String[] {"当地昼夜", "跟随系统", "夜晚", "白天"}, 0, this::theme);
+    pick(g, "场景画质", "quality", new String[] {"高画质", "均衡", "省电", "静态"}, 1, this::theme);
+    toggle(g, "传感器视差", "tilt", this::motion);
+    toggle(g, "关闭贴屏雨雪", "noWindow", null);
+    slider(g, "动画强度", "motion", 70, 100, () -> scene.invalidate());
+    slider(g, "玻璃不透明度", "opacity", 48, 100, null);
+    slider(g, "模糊强度", "blur", 12, 35, null);
+  }
+
+  void modules() {
+    base("sub", "首页模块");
+    String[] order = order();
+    Glass g = panel("开启隐藏，点击箭头上移");
+    for (int i = 0; i < order.length; i++) {
+      int j = i;
+      String k = order[i];
+      LinearLayout l = row(g);
+      if (i > 0)
+        action(
+            l,
+            "↑",
+            () -> {
+              order[j] = order[j - 1];
+              order[j - 1] = k;
+              p.edit().putString("order", String.join(",", order)).apply();
+              modules();
+            });
+      toggle(l, "隐藏" + modules[Integer.parseInt(k)], "hide" + k, null);
+    }
+  }
+
+  void diagnose() {
+    base("diag", "网络诊断");
+    Glass g = panel("Open-Meteo    /    最近请求");
+    for (String key : new String[] {"forecast", "air-quality", "search"})
+      text(g, key + "   " + p.getString(key, "暂无记录"), 14, WHITE);
+    if (!db.active().isEmpty())
+      action(
+          g,
+          "重新请求天气和空气质量",
+          () -> {
+            refresh(true);
+            toast("正在请求");
+          });
+    g = panel("可选备用服务器");
+    text(g, "直连重试失败后向该 HTTPS 地址发送查询坐标或搜索词。仅填写你信任且兼容 /v1 路径的服务器。留空关闭。", 14, SOFT);
+    EditText u = new EditText(this);
+    u.setSingleLine();
+    u.setHint("https://");
+    u.setText(p.getString("backup", ""));
+    g.addView(u, M, W);
+    action(
+        g,
+        "保存",
+        () -> {
+          String s = u.getText().toString().trim().replaceAll("/+$", "");
+          if (!s.isEmpty() && (!s.matches("https://[a-zA-Z0-9.-]+(:[0-9]+)?(/[a-zA-Z0-9_/-]+)?"))) {
+            toast("请检查 HTTPS 地址");
+            return;
+          }
+          p.edit().putString("backup", s).apply();
+          toast("已保存");
+        });
+  }
+
+  void about() {
+    base("sub", "关于乐游天气");
+    Glass g = panel("L E Y O    W E A T H E R     /     1.0.0");
+    text(
+        g,
+        "天气来自 Open-Meteo Best Match，当前值为模型估算。空气质量由 CAMS ENSEMBLE / Open-Meteo 提供，采用美国 AQI。地名来自"
+            + " GeoNames 和系统地理编码。数据按 CC BY 4.0 署名，已作翻译、单位转换和可视化。免费 API 仅供非商业使用。",
+        15,
+        WHITE);
+    link(
+        g,
+        "Open-Meteo",
+        () ->
+            startActivity(
+                new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://open-meteo.com/"))));
+    link(
+        g,
+        "CC BY 4.0",
+        () ->
+            startActivity(
+                new Intent(
+                    Intent.ACTION_VIEW,
+                    android.net.Uri.parse("https://creativecommons.org/licenses/by/4.0/"))));
+    g = panel("隐私");
+    text(
+        g,
+        "不含广告、账户或营销追踪。地点与偏好保存在本机。系统地理编码用于解析位置，天气请求仅携带约 0.001°"
+            + " 的坐标。后台使用已保存的地点，不申请后台定位。手动搜索会发送关键词。移除城市可删除其缓存。",
+        15,
+        WHITE);
+  }
+
+  void widgets() {
+    base("sub", "小组件中心");
+    Glass g = panel("长按桌面添加，点击下方名称预览");
+    for (int k = 0; k < 7; k++) {
+      int j = k;
+      link(g, Widgets.names[k] + "  ·  预览", () -> custom(j, -j - 1));
+      for (int id : Widgets.ids(this, k))
+        link(g, "编辑 " + Widgets.names[k] + " #" + id, () -> custom(j, id));
+    }
+  }
+
+  int pictureId, pictureType;
+
+  protected void onActivityResult(int request, int result, Intent data) {
+    super.onActivityResult(request, result, data);
+    if (request == 33 && result == RESULT_OK && data != null && data.getData() != null) {
+      try {
+        Frost.save(this, pictureId, data.getData());
+        custom(pictureType, pictureId);
+        if (pictureId >= 0) Widgets.update(this, pictureType, pictureId);
+      } catch (Exception e) {
+        toast(e.getMessage());
+      }
+    }
+  }
+
+  void custom(int k, int id) {
+    base("sub", Widgets.names[k]);
+    String key = "w" + id;
+    int w = k < 3 ? 270 : 134, h = k == 0 || k == 3 || k == 5 ? 70 : 132;
+    FrameLayout box = new FrameLayout(this);
+    body.addView(
+        box,
+        new LinearLayout.LayoutParams(px(w), px(h)) {
+          {
+            gravity = Gravity.CENTER_HORIZONTAL;
+          }
+        });
+    Runnable update =
+        () -> {
+          box.removeAllViews();
+          box.addView(Widgets.views(this, k, id, w, h).apply(this, box));
+          if (id >= 0) Widgets.update(this, k, id);
+        };
+    update.run();
+    gap(body, 12);
+    Glass g = panel(id < 0 ? "仅预览，添加后可按编号独立编辑" : "独立设置 · 自动保存");
+    pick(
+        g,
+        "底色",
+        key + "color",
+        new String[] {"深海", "墨黑", "丁香", "松绿", "冰白"},
+        0,
+        () -> custom(k, id));
+    pick(g, "文字", key + "ink", new String[] {"白", "蓝", "金", "黑"}, 0, () -> custom(k, id));
+    slider(g, "不透明度", key + "alpha", 65, 100, update);
+    slider(g, "边框", key + "edge", 1, 6, update);
+    slider(g, "圆角", key + "radius", k == 4 ? 100 : 28, 100, update);
+    slider(g, "高光", key + "shine", 35, 100, update);
+    slider(g, "字体", key + "font", 10, 18, update);
+    toggle(g, "紧凑布局", key + "compact", update);
+    toggle(g, "跟随系统夜间", key + "auto", update);
+    JSONArray arr = db.cities();
+    String[] options = new String[arr.length() + 1];
+    options[0] = "当前城市";
+    for (int i = 1; i < options.length; i++)
+      options[i] = arr.optJSONObject(i - 1).optString("title");
+    link(
+        g,
+        "选择城市",
+        () ->
+            new AlertDialog.Builder(this)
+                .setItems(
+                    options,
+                    (d, i) -> {
+                      p.edit()
+                          .putString(
+                              key + "city", i == 0 ? "" : arr.optJSONObject(i - 1).optString("id"))
+                          .apply();
+                      update.run();
+                    })
+                .show());
+    link(
+        g,
+        "选择本地图片制作磨砂背景",
+        () -> {
+          pictureId = id;
+          pictureType = k;
+          startActivityForResult(
+              new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                  .addCategory(Intent.CATEGORY_OPENABLE)
+                  .setType("image/*"),
+              33);
+        });
+    action(
+        g,
+        "恢复默认",
+        () -> {
+          Frost.file(this, id).delete();
+          SharedPreferences.Editor ed = p.edit();
+          for (String s : p.getAll().keySet()) if (s.matches(key + "[a-z]+")) ed.remove(s);
+          ed.apply();
+          custom(k, id);
+          if (id >= 0) Widgets.update(this, k, id);
+        });
+    action(g, "返回小组件中心", this::widgets);
+  }
+
+  void alerts() {
+    base("sub", "天气提醒");
+    Glass g = panel("按系统调度检查，手动刷新模式下暂停");
+    for (int i = 0; i < Updates.labels.length; i++)
+      toggle(
+          g,
+          Updates.labels[i],
+          "alert" + i,
+          () -> {
+            if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != 0)
+              requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 2);
+          });
+    slider(g, "高温阈值（°C）", "threshold", 35, 55, null);
+  }
+}
