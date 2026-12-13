@@ -1215,22 +1215,40 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
   void modules() {
     base("sub", "首页模块");
     String[] order = order();
-    Glass g = panel("开启隐藏，点击箭头上移");
+    Glass g = panel("开启即隐藏，长按模块名拖动排序");
+    int first = g.getChildCount();
+    g.setOnDragListener((panel, e) -> {
+      if (!(e.getLocalState() instanceof Integer from)) return false;
+      int event = e.getAction();
+      if (event == DragEvent.ACTION_DRAG_STARTED) return true;
+      int target = 0;
+      float nearest = Float.MAX_VALUE;
+      for (int i = 0; i < order.length; i++) {
+        View item = g.getChildAt(first + i);
+        item.setBackgroundColor(Color.TRANSPARENT);
+        float distance = Math.abs(e.getY() - (item.getTop() + item.getBottom()) * .5f);
+        if (distance < nearest) {
+          nearest = distance;
+          target = i;
+        }
+      }
+      if (event == DragEvent.ACTION_DRAG_LOCATION) {
+        g.getChildAt(first + target).setBackgroundColor(0x3087dfff);
+      } else if (event == DragEvent.ACTION_DROP && from != target) {
+        List<String> reordered = new ArrayList<>(Arrays.asList(order));
+        reordered.add(target, reordered.remove(from.intValue()));
+        p.edit().putString("order", String.join(",", reordered)).apply();
+        g.post(() -> { if (g.isAttachedToWindow()) modules(); });
+      }
+      return true;
+    });
     for (int i = 0; i < order.length; i++) {
       int j = i;
       String k = order[i];
       LinearLayout l = row(g);
-      if (i > 0)
-        action(
-            l,
-            "↑",
-            () -> {
-              order[j] = order[j - 1];
-              order[j - 1] = k;
-              p.edit().putString("order", String.join(",", order)).apply();
-              modules();
-            });
       toggle(l, "隐藏" + modules[Integer.parseInt(k)], "hide" + k, null);
+      l.getChildAt(0).setOnLongClickListener(v ->
+          v.startDragAndDrop(ClipData.newPlainText("模块", k), new View.DragShadowBuilder(v), j, 0));
     }
   }
 
