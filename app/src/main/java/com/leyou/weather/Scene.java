@@ -173,7 +173,7 @@ class Scene extends View {
     prefs = Store.get(context).p;
     boolean auto = prefs.getBoolean("autoOutfit", true);
     int locked = auto ? 0 : prefs.getInt("heldOutfit", 0);
-    walker = f == null ? null : new Walker(context, f, prefs.getInt("person", 0), locked);
+    walker = f == null ? null : new Walker(this, f, prefs.getInt("person", 0), locked);
     if (!auto && locked == 0 && walker != null)
       prefs.edit().putInt("heldOutfit", walker.style + 1).apply();
     quality = prefs.getInt("quality", 1);

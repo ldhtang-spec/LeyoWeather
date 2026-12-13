@@ -20,7 +20,7 @@ final class LocalErrors {
         (thread, failure) -> {
           try (PrintWriter out = new PrintWriter(app.openFileOutput(FILE, Context.MODE_PRIVATE))) {
             out.println(
-                "Leyo 1.3.1 · Android "
+                "Leyo 2.0.0 · Android "
                     + Build.VERSION.RELEASE
                     + " / API "
                     + Build.VERSION.SDK_INT);
