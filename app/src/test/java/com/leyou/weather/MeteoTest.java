@@ -7,6 +7,16 @@ import org.junit.Test;
 
 public class MeteoTest {
   @Test
+  public void widgetCanFollowSystemIndependently() {
+    for (int app = 0; app <= 4; app++) {
+      assertEquals(app, widgetTheme(WIDGET_APP, app));
+      assertEquals(1, activeTheme(widgetTheme(WIDGET_SYSTEM, app), false));
+      assertEquals(2, activeTheme(widgetTheme(WIDGET_SYSTEM, app), true));
+      assertEquals(-1, widgetTheme(WIDGET_CUSTOM, app));
+    }
+  }
+
+  @Test
   public void widgetAndSceneUseSameTheme() {
     for (int i = 0; i < 4; i++) {
       assertEquals(i, activeTheme(i, false));

@@ -1475,7 +1475,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     logo.setImageResource(R.drawable.crystal);
     body.addView(logo, M, px(88));
     text(body, "乐游天气", 28, WHITE).setGravity(Gravity.CENTER);
-    text(body, "Leyo Weather   ·   v1.0.4", 15, WHITE).setGravity(Gravity.CENTER);
+    text(body, "Leyo Weather   ·   v1.0.5", 15, WHITE).setGravity(Gravity.CENTER);
     gap(body, 24);
     Glass g = panel("开发者");
     text(g, "By:Dons", 22, WHITE);
@@ -1542,7 +1542,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     Glass g = panel("长按桌面添加，点击下方名称预览");
     for (int k = 0; k < Widgets.types.length; k++) {
       int j = k;
-      link(g, Widgets.names[k] + "  ·  预览", () -> custom(j, j < 4 ? -j - 1 : -j - 2));
+      link(g, Widgets.names[k], () -> custom(j, j < 4 ? -j - 1 : -j - 2));
       for (int id : Widgets.ids(this, k))
         link(g, "编辑 " + Widgets.names[k] + " #" + id, () -> custom(j, id));
     }
@@ -1589,9 +1589,16 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     update.run();
     gap(body, 12);
     Glass g = panel(id < 0 ? "仅预览，添加后可按编号独立编辑" : "独立设置 · 自动保存");
-    boolean auto = Widgets.follow(p, key);
-    toggle(g, "跟随应用主题", key + "apptheme", auto, () -> custom(k, id));
-    if (!auto) {
+    int mode = Widgets.themeMode(p, key);
+    pick(
+        g,
+        "小组件主题",
+        key + "thememode",
+        new String[] {"跟随应用", "跟随系统", "自定义"},
+        mode,
+        () -> custom(k, id));
+    if (mode == WIDGET_SYSTEM) text(g, "随系统切换浅色和深色，独立于应用主题。", 13, SOFT);
+    if (mode == WIDGET_CUSTOM) {
       pick(
           g,
           "底色",

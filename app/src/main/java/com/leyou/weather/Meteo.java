@@ -4,6 +4,16 @@ import java.time.*;
 import java.util.*;
 
 class Meteo {
+  static final int WIDGET_APP = 0, WIDGET_SYSTEM = 1, WIDGET_CUSTOM = 2;
+
+  static int widgetTheme(int mode, int applicationTheme) {
+    return switch (mode) {
+      case WIDGET_SYSTEM -> 4;
+      case WIDGET_CUSTOM -> -1;
+      default -> applicationTheme;
+    };
+  }
+
   static int activeTheme(int selection, boolean systemDark) {
     return selection == 4 ? (systemDark ? 2 : 1) : selection;
   }

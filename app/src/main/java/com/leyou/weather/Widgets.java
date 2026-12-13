@@ -69,8 +69,9 @@ public class Widgets extends AppWidgetProvider {
     c.drawText(t, x, y - (p.ascent() + p.descent()) / 2, p);
   }
 
-  static boolean follow(SharedPreferences p, String key) {
-    return p.getBoolean(key + "apptheme", true);
+  static int themeMode(SharedPreferences p, String key) {
+    return p.getInt(
+        key + "thememode", p.getBoolean(key + "apptheme", true) ? WIDGET_APP : WIDGET_CUSTOM);
   }
 
   static Bitmap render(Context ctx, int k, int id, int width, int height, boolean night) {
@@ -86,8 +87,9 @@ public class Widgets extends AppWidgetProvider {
     int bg = colors[p.getInt(key + "color", 0)], ink = inks[p.getInt(key + "ink", 0)];
     int shine = p.getInt(key + "shine", 35);
     int[] stops;
-    if (follow(p, key)) {
-      int theme = activeTheme(p.getInt("theme", 0), night);
+    int selection = widgetTheme(themeMode(p, key), p.getInt("theme", 0));
+    if (selection >= 0) {
+      int theme = activeTheme(selection, night);
       Scene.Palette palette = Scene.PALETTES[theme];
       int base = palette.glass();
       stops =
@@ -238,8 +240,8 @@ public class Widgets extends AppWidgetProvider {
     SharedPreferences p = s.p;
     String key = "w" + id;
     boolean night = (c.getResources().getConfiguration().uiMode & 48) == 32;
-    boolean auto = follow(p, key);
-    if (auto && p.getInt("theme", 0) == 4 && Build.VERSION.SDK_INT >= 31) {
+    int selection = widgetTheme(themeMode(p, key), p.getInt("theme", 0));
+    if (selection == 4 && Build.VERSION.SDK_INT >= 31) {
       v.setIcon(
           R.id.art,
           "setImageIcon",
