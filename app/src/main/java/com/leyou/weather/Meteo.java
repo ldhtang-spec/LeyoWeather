@@ -6,6 +6,12 @@ import java.util.*;
 class Meteo {
   static final int WIDGET_APP = 0, WIDGET_SYSTEM = 1, WIDGET_CUSTOM = 2;
 
+  static int inheritedTheme(int instance, int type, boolean legacyFollowApp) {
+    if (instance >= 0) return instance;
+    if (type >= 0) return type;
+    return legacyFollowApp ? WIDGET_APP : WIDGET_CUSTOM;
+  }
+
   static int widgetTheme(int mode, int applicationTheme) {
     return switch (mode) {
       case WIDGET_SYSTEM -> 4;

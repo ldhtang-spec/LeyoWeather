@@ -10,6 +10,9 @@
 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
 </activity>
 <service android:name=".Updates" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
+<receiver android:name=".Widgets$AfterUpgrade" android:exported="false">
+<intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
+</receiver>
 <receiver android:name=".Widgets$W0" android:exported="false" android:label="乐游 · 天气概览"><intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter><meta-data android:name="android.appwidget.provider" android:resource="@xml/widget0"/></receiver>
 <receiver android:name=".Widgets$W1" android:exported="false" android:label="乐游 · 综合天气"><intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter><meta-data android:name="android.appwidget.provider" android:resource="@xml/widget1"/></receiver>
 <receiver android:name=".Widgets$W2" android:exported="false" android:label="乐游 · 多日天气"><intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter><meta-data android:name="android.appwidget.provider" android:resource="@xml/widget2"/></receiver>

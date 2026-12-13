@@ -1475,7 +1475,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     logo.setImageResource(R.drawable.crystal);
     body.addView(logo, M, px(88));
     text(body, "乐游天气", 28, WHITE).setGravity(Gravity.CENTER);
-    text(body, "Leyo Weather   ·   v1.0.6", 15, WHITE).setGravity(Gravity.CENTER);
+    text(body, "Leyo Weather   ·   v1.0.7", 15, WHITE).setGravity(Gravity.CENTER);
     gap(body, 24);
     Glass g = panel("开发者");
     text(g, "By:Dons", 22, WHITE);
@@ -1539,10 +1539,10 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
   void widgets() {
     boolean returning = page.equals("widgetDetail");
     base("sub", "小组件中心");
-    Glass g = panel("长按桌面添加，点击下方名称预览");
+    Glass g = panel("点名称设置同款主题，点编号单独编辑");
     for (int k = 0; k < Widgets.types.length; k++) {
       int j = k;
-      link(g, Widgets.names[k], () -> custom(j, j < 4 ? -j - 1 : -j - 2));
+      link(g, Widgets.names[k], () -> custom(j, Widgets.defaults[j]));
       for (int id : Widgets.ids(this, k))
         link(g, "编辑 " + Widgets.names[k] + " #" + id, () -> custom(j, id));
     }
@@ -1588,15 +1588,18 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
         };
     update.run();
     gap(body, 12);
-    Glass g = panel(id < 0 ? "仅预览，添加后可按编号独立编辑" : "独立设置 · 自动保存");
-    int mode = Widgets.themeMode(p, key);
-    pick(
-        g,
-        "小组件主题",
-        key + "thememode",
-        new String[] {"跟随应用", "跟随系统", "自定义"},
-        mode,
-        () -> custom(k, id));
+    Glass g = panel(id < 0 ? "主题同步到桌面和新添加的同款组件" : "仅编辑 #" + id + " · 自动保存");
+    int mode = Widgets.themeMode(p, k, id);
+    Runnable themeChanged =
+        () -> {
+          if (id < 0) {
+            int count = Widgets.applyTypeTheme(this, k);
+            toast(
+                count == 0 ? "已设为此款小组件的默认主题" : "已更新桌面上的 " + count + " 个" + Widgets.names[k] + "组件");
+          }
+          custom(k, id);
+        };
+    pick(g, "小组件主题", key + "thememode", new String[] {"跟随应用", "跟随系统", "自定义"}, mode, themeChanged);
     if (mode == WIDGET_SYSTEM)
       text(g, Build.VERSION.SDK_INT >= 31 ? "使用系统动态配色，随系统切换明暗。" : "当前系统使用浅色和深色备用配色。", 13, SOFT);
     if (mode == WIDGET_CUSTOM) {
@@ -1605,10 +1608,17 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
           "底色",
           key + "color",
           new String[] {"深海", "墨黑", "丁香", "松绿", "冰白"},
-          0,
-          () -> custom(k, id));
-      pick(g, "文字", key + "ink", new String[] {"白", "蓝", "金", "黑"}, 0, () -> custom(k, id));
+          Widgets.colorChoice(p, k, id, "color"),
+          themeChanged);
+      pick(
+          g,
+          "文字",
+          key + "ink",
+          new String[] {"白", "蓝", "金", "黑"},
+          Widgets.colorChoice(p, k, id, "ink"),
+          themeChanged);
     }
+    if (id < 0) text(g, "下方外观调整仅用于预览，桌面外观请按编号编辑。", 13, SOFT);
     slider(g, "不透明度", key + "alpha", 65, 100, update);
     slider(g, "边框", key + "edge", 1, 6, update);
     slider(g, "圆角", key + "radius", 28, 100, update);
@@ -1635,8 +1645,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
           SharedPreferences.Editor ed = p.edit();
           for (String s : p.getAll().keySet()) if (s.matches(key + "[a-z]+")) ed.remove(s);
           ed.apply();
-          custom(k, id);
-          if (id >= 0) Widgets.update(this, k, id);
+          themeChanged.run();
         });
     action(g, "返回小组件中心", this::widgets);
   }

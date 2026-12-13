@@ -7,6 +7,16 @@ import org.junit.Test;
 
 public class MeteoTest {
   @Test
+  public void installedWidgetInheritsPreviousPreviewSystemChoice() {
+    assertEquals(WIDGET_SYSTEM, inheritedTheme(-1, WIDGET_SYSTEM, true));
+    assertEquals(WIDGET_APP, inheritedTheme(WIDGET_APP, WIDGET_SYSTEM, true));
+    assertEquals(WIDGET_CUSTOM, inheritedTheme(WIDGET_CUSTOM, WIDGET_SYSTEM, true));
+    assertEquals(WIDGET_SYSTEM, inheritedTheme(WIDGET_SYSTEM, WIDGET_APP, false));
+    assertEquals(WIDGET_CUSTOM, inheritedTheme(-1, -1, false));
+    assertEquals(WIDGET_APP, inheritedTheme(-1, -1, true));
+  }
+
+  @Test
   public void widgetCanFollowSystemIndependently() {
     for (int app = 0; app <= 4; app++) {
       assertEquals(app, widgetTheme(WIDGET_APP, app));

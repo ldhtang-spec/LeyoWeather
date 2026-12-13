@@ -28,6 +28,8 @@ public class Widgets extends AppWidgetProvider {
 
   static final Class<?>[] types = {W0.class, W1.class, W2.class, W3.class, W5.class, W6.class};
   static String[] names = {"天气概览", "综合天气", "多日天气", "极简天气", "大字天气", "空气质量"};
+  // Retain the original preference slots, including the gap left by the old dial.
+  static final int[] defaults = {-1, -2, -3, -4, -6, -7};
   static int[] colors = {0xff12365c, 0xff0a1220, 0xff485280, 0xff236464, 0xfff2f8ff};
   static int[] inks = {Color.WHITE, 0xffc8eeff, 0xffffdfaa, 0xff101c2a};
 
@@ -36,7 +38,30 @@ public class Widgets extends AppWidgetProvider {
   }
 
   public void onDeleted(Context c, int[] ids) {
-    for (int id : ids) Frost.file(c, id).delete();
+    SharedPreferences prefs = Store.get(c).p;
+    SharedPreferences.Editor editor = prefs.edit();
+    for (int id : ids) {
+      Frost.file(c, id).delete();
+      for (String key : prefs.getAll().keySet())
+        if (key.matches("w" + id + "[a-z]+")) editor.remove(key);
+    }
+    editor.apply();
+  }
+
+  public static class AfterUpgrade extends BroadcastReceiver {
+    @Override
+    public void onReceive(Context context, Intent intent) {
+      if (!Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction())) return;
+      PendingResult pending = goAsync();
+      Store.pool.execute(
+          () -> {
+            try {
+              all(context.getApplicationContext());
+            } finally {
+              pending.finish();
+            }
+          });
+    }
   }
 
   public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
@@ -69,9 +94,33 @@ public class Widgets extends AppWidgetProvider {
     c.drawText(t, x, y - (p.ascent() + p.descent()) / 2, p);
   }
 
-  static int themeMode(SharedPreferences p, String key) {
-    return p.getInt(
-        key + "thememode", p.getBoolean(key + "apptheme", true) ? WIDGET_APP : WIDGET_CUSTOM);
+  static int themeMode(SharedPreferences p, int k, int id) {
+    String local = "w" + id, shared = "w" + defaults[k];
+    return inheritedTheme(
+        p.getInt(local + "thememode", -1),
+        p.getInt(shared + "thememode", -1),
+        p.getBoolean(local + "apptheme", true));
+  }
+
+  static int colorChoice(SharedPreferences p, int k, int id, String property) {
+    return p.getInt("w" + id + property, p.getInt("w" + defaults[k] + property, 0));
+  }
+
+  // An explicit choice on the type page applies to existing and future widgets.
+  // Numbered edits remain local and are never overwritten by a routine refresh.
+  static synchronized int applyTypeTheme(Context c, int k) {
+    int[] installed = ids(c, k);
+    SharedPreferences p = Store.get(c).p;
+    SharedPreferences.Editor edit = p.edit();
+    int mode = themeMode(p, k, defaults[k]);
+    for (int id : installed) {
+      String key = "w" + id;
+      edit.remove(key + "thememode").remove(key + "apptheme");
+      if (mode == WIDGET_CUSTOM) edit.remove(key + "ink").remove(key + "color");
+    }
+    edit.apply();
+    for (int id : installed) update(c, k, id);
+    return installed.length;
   }
 
   // Keep system colors as resource references for the launcher. A flattened bitmap
@@ -104,7 +153,7 @@ public class Widgets extends AppWidgetProvider {
     Canvas chart = dynamic == null ? c : layer(dynamic, R.id.widget_marks, (int) w, (int) h, scale);
     Paint a = new Paint(3);
     float radius = p.getInt(key + "radius", 28), opacity = p.getInt(key + "alpha", 65) / 100f;
-    int bg = colors[p.getInt(key + "color", 0)], ink = inks[p.getInt(key + "ink", 0)];
+    int bg = colors[colorChoice(p, k, id, "color")], ink = inks[colorChoice(p, k, id, "ink")];
     int shine = p.getInt(key + "shine", 35);
     if (dynamic != null) {
       boolean picture = Frost.file(ctx, id).exists();
@@ -124,7 +173,7 @@ public class Widgets extends AppWidgetProvider {
       ink = Color.WHITE;
     } else {
       int[] stops;
-      int selection = widgetTheme(themeMode(p, key), p.getInt("theme", 0));
+      int selection = widgetTheme(themeMode(p, k, id), p.getInt("theme", 0));
       if (selection >= 0) {
         int theme = activeTheme(selection, night);
         Scene.Palette palette = Scene.PALETTES[theme];
@@ -277,7 +326,7 @@ public class Widgets extends AppWidgetProvider {
     SharedPreferences p = s.p;
     String key = "w" + id;
     boolean night = (c.getResources().getConfiguration().uiMode & 48) == 32;
-    int mode = themeMode(p, key);
+    int mode = themeMode(p, k, id);
     int selection = widgetTheme(mode, p.getInt("theme", 0));
     RemoteViews v =
         new RemoteViews(
@@ -303,7 +352,7 @@ public class Widgets extends AppWidgetProvider {
     return v;
   }
 
-  static void update(Context c, int k, int id) {
+  static synchronized void update(Context c, int k, int id) {
     AppWidgetManager m = AppWidgetManager.getInstance(c);
     Bundle b = m.getAppWidgetOptions(id);
     int w = max(80, min(440, b.getInt("appWidgetMinWidth", 250))),
