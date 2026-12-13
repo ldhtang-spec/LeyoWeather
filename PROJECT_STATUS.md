@@ -4,3 +4,4 @@
 定位详见 Places，离线库由 tools/geonames.cjs 构建。系统模式对应 theme=4。应用内弹窗统一使用 GlassPrompt。
 目前首页换装见 Walker 和 Meteo.wardrobe，设置入口 wardrobePage。农历格式统一由 Meteo.lunarDate 负责。关于、隐私与数据来源已拆分。
 首页模块使用长按拖放排序，顺序写入 order，未改变开关的隐藏含义。
+最新一轮仅重绘 Walker 及其动画，保留已有选择和穿搭规则。
