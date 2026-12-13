@@ -7,6 +7,41 @@ import org.junit.Test;
 
 public class MeteoTest {
   @Test
+  public void citySunCrossesAtNoon() {
+    int rise = 7 * 3600, set = 16 * 3600;
+    SkyTime am = skyTime(9 * 3600, rise, set, true),
+        noon = skyTime(43200, rise, set, true),
+        pm = skyTime(14 * 3600, rise, set, true);
+    assertTrue(am.x() < .5f && pm.x() > .5f);
+    assertEquals(.5f, noon.x(), .001f);
+    assertTrue(noon.y() < am.y() && noon.y() < pm.y());
+    assertTrue(skyTime(rise - 1, rise, set, true).night());
+    assertFalse(skyTime(rise, rise, set, false).night());
+    assertTrue(skyTime(set, rise, set, true).night());
+    assertEquals(1f, skyTime(set, rise, set, false).warmth(), .001f);
+    assertTrue(skyTime(43200, -1, -1, false).night());
+  }
+
+  @Test
+  public void precipitationAndOvercastHideSunAndMoon() {
+    for (int code : new int[] {3, 45, 48, 51, 61, 71, 85, 95})
+      assertFalse(clearSky(code, 10, 0, 0));
+    assertFalse(clearSky(1, 88, 0, 0));
+    assertFalse(clearSky(0, 0, .1, 0));
+    assertFalse(clearSky(2, 55, 0, .3));
+    assertTrue(clearSky(0, 0, 0, 0));
+  }
+
+  @Test
+  public void springSettlesAfterOvershoot() {
+    assertEquals(1f, springOffset(0), 0f);
+    assertTrue(springOffset(.34f) < -.15f);
+    assertTrue(springOffset(.7f) > 0);
+    assertEquals(0f, springOffset(1f), 0f);
+    assertEquals(0f, springOffset(2f), 0f);
+  }
+
+  @Test
   public void scrollFadeIsContinuousAndReversible() {
     assertEquals(0f, edgeAlpha(-10, 100), 0f);
     assertEquals(.5f, edgeAlpha(50, 100), .0001f);
@@ -69,13 +104,24 @@ public class MeteoTest {
   }
 
   @Test
-  public void seasonalClothing() {
-    assertEquals(0, wardrobe(4, false, 17, false, 8));
-    assertEquals(1, wardrobe(7, false, 23, false, 8));
-    assertEquals(2, wardrobe(10, false, 17, false, 8));
-    assertEquals(3, wardrobe(12, false, -10, false, 8));
-    assertEquals(3, wardrobe(7, false, 2, true, 8));
-    assertEquals(1, wardrobe(1, true, 23, false, 8));
+  public void temperatureDrivenClothing() {
+    double[] degrees = {-12, -5, 5, 10, 15, 20, 24, 30};
+    int[] male = {6, 7, 4, 5, 0, 1, 2, 3}, female = {6, 7, 4, 5, 1, 0, 3, 2};
+    for (int i = 0; i < degrees.length; i++) {
+      assertEquals(male[i], clothing(degrees[i], false, 8, false));
+      assertEquals(female[i], clothing(degrees[i], false, 8, true));
+    }
+    assertEquals(7, clothing(6, true, 8, true));
+    assertEquals(4, clothing(12, false, 30, false));
+  }
+
+  @Test
+  public void noPaletteInAdvice() {
+    for (int i = 0; i < 8; i++)
+      for (boolean female : new boolean[] {true, false})
+        assertFalse(clothes(female, i).matches(".*[色红黄蓝紫白橙绿黑粉].*"));
+    assertTrue(clothes(true, 6).contains("羽绒服"));
+    assertTrue(clothes(false, 2).contains("短袖"));
   }
 
   @Test

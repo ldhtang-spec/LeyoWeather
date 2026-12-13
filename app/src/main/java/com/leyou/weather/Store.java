@@ -224,7 +224,7 @@ class Store extends SQLiteOpenHelper {
   static final String CURRENT =
       "temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,precipitation,snowfall,cloud_cover,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m";
   static final String HOURLY =
-      "temperature_2m,weather_code,is_day,wind_speed_10m,precipitation_probability,precipitation,visibility,uv_index,snow_depth,dew_point_2m";
+      "temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m,precipitation_probability,precipitation,visibility,uv_index,snow_depth,dew_point_2m";
   static final String DAILY =
       "temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max,wind_speed_10m_max,wind_direction_10m_dominant,sunrise,sunset,daylight_duration";
 

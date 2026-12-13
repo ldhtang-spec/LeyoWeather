@@ -91,6 +91,19 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     t.setMinHeight(px(48));
     t.setGravity(Gravity.CENTER);
     t.setPadding(px(9), px(6), px(9), px(6));
+    if (g != bar) {
+      float lens = p.getInt("lens", 75) / 100f;
+      if (lens > 0) {
+        GradientDrawable capsule =
+            new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[] {0x52ffffff, 0x142e85b5, 0x2458c4fc, 0x4abcefff});
+        capsule.setCornerRadius(px(26));
+        capsule.setStroke(Math.max(1, px(1)), 0x85e1f7ff);
+        capsule.setAlpha((int) (255 * lens));
+        t.setBackground(capsule);
+      }
+    }
     t.setOnClickListener(v -> r.run());
     return t;
   }
@@ -143,6 +156,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     dp = getResources().getDisplayMetrics().density;
     db = Store.get(this);
     p = db.p;
+    Store.pool.execute(() -> Widgets.all(getApplicationContext()));
     getWindow().getDecorView().setSystemUiVisibility(1792);
     root = new FrameLayout(this);
     setContentView(root);
@@ -195,6 +209,24 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
   protected void onResume() {
     super.onResume();
     foreground = true;
+    if (scene != null) {
+      scene.updateLight();
+      updatePanels(scroll.getScrollY());
+    }
+    if (page.equals("home") && !db.active().isEmpty() && !busy) {
+      Forecast latest = db.cached(db.active());
+      if (latest != null && (f == null || latest.raw.optLong("saved") > f.raw.optLong("saved"))) {
+        int y = scroll.getScrollY();
+        home();
+        ScrollView target = scroll;
+        target.post(() -> target.scrollTo(0, y));
+      }
+      if (p.getInt("interval", 30) > 0
+          && (f == null
+              || f.stale()
+              || System.currentTimeMillis() - f.raw.optLong("saved")
+                  >= p.getInt("interval", 30) * 60000L)) refresh(false);
+    }
     motion();
     handler.postDelayed(tick, 60000);
   }
@@ -203,6 +235,8 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
       new Runnable() {
         public void run() {
           if (foreground) {
+            scene.updateLight();
+            updatePanels(scroll.getScrollY());
             if (page.equals("home")
                 && p.getInt("interval", 30) > 0
                 && !busy
@@ -261,25 +295,70 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     else home();
   }
 
-  // Drive opacity by the visible distance, not a fresh animation on every scroll event.
+  String screenKey = "";
+
+  boolean transitions() {
+    return p.getInt("effects", 0) != 2 && android.animation.ValueAnimator.areAnimatorsEnabled();
+  }
+
+  // Interpolate entry over time as well as distance so a fast fling cannot skip it.
+  final Map<View, Long> entering = new IdentityHashMap<>();
+  final Runnable fadeFrame = () -> updatePanels(scroll.getScrollY());
+
   void updatePanels(int y) {
     int start = y + bar.getHeight(), end = y + scroll.getHeight() - bottom;
-    boolean animate =
-        scene.quality != 3
-            && p.getInt("motion", 70) > 0
-            && android.animation.ValueAnimator.areAnimatorsEnabled();
+    boolean animate = transitions();
+    boolean strong = p.getInt("effects", 0) == 0;
+    long now = SystemClock.uptimeMillis();
+    boolean pending = false;
     for (int i = 0; i < body.getChildCount(); i++) {
       View child = body.getChildAt(i);
       if (child instanceof Space) continue;
       int visible = Math.min(child.getBottom() - start, end - child.getTop());
-      int distance = Math.max(1, Math.min(child.getHeight(), px(74)));
-      float alpha = animate ? Meteo.edgeAlpha(visible, distance) : 1f;
+      int distance =
+          Math.max(
+              1, Math.min(child.getHeight(), Math.min((end - start) / 3, px(strong ? 190 : 105))));
+      float alpha = 1f, offset = 0;
+      if (animate) {
+        if (visible <= 0) {
+          entering.put(child, 0L);
+          alpha = 0;
+        } else {
+          alpha = .12f + .88f * Meteo.edgeAlpha(visible, distance);
+          Long began = entering.get(child);
+          if (began != null) {
+            if (began == 0) {
+              began = child.getBottom() - start < end - child.getTop() ? -now : now;
+              entering.put(child, began);
+            }
+            int elapsed = (int) (now - Math.abs(began));
+            float duration = strong ? 580f : 420f;
+            float progress = Meteo.edgeAlpha(elapsed, strong ? 320 : 220);
+            if (elapsed < duration) {
+              offset =
+                  (began < 0 ? -1 : 1)
+                      * px(strong ? 26 : 12)
+                      * Meteo.springOffset(elapsed / duration);
+              alpha *= .18f + .82f * progress;
+              pending = true;
+            } else entering.remove(child);
+          }
+        }
+      }
       if (child.getAlpha() != alpha) child.setAlpha(alpha);
+      if (child.getTranslationY() != offset) child.setTranslationY(offset);
       if (child instanceof Glass && visible > 0) child.invalidate();
     }
+    scroll.removeCallbacks(fadeFrame);
+    if (pending) scroll.postOnAnimation(fadeFrame);
   }
 
   void base(String name, String title) {
+    String next = name + "/" + (name.equals("home") ? db.active() : title);
+    boolean switchPage = !next.equals(screenKey) && transitions();
+    screenKey = next;
+    entering.clear();
+    if (scroll != null) scroll.removeCallbacks(fadeFrame);
     if (scroll != null) scroll.setOnScrollChangeListener(null);
     if (body != null) body.animate().cancel();
     page = name;
@@ -292,6 +371,8 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     motion();
     scroll = new ScrollView(this);
     scroll.setVerticalScrollBarEnabled(false);
+    scroll.setVerticalFadingEdgeEnabled(transitions());
+    scroll.setFadingEdgeLength(px(p.getInt("effects", 0) == 0 ? 56 : 30));
     body = new LinearLayout(this);
     body.setOrientation(1);
     scroll.addView(body, M, W);
@@ -307,6 +388,19 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
       root.addView(scene.foregroundWeather, M, M);
     }
     root.addView(bar, M, W);
+    if (switchPage) {
+      boolean strong = p.getInt("effects", 0) == 0;
+      scroll.setAlpha(.08f);
+      scroll.setTranslationY(px(strong ? 28 : 14));
+      scroll.animate().alpha(1).setDuration(strong ? 320 : 220).start();
+      android.animation.ObjectAnimator arrival =
+          android.animation.ObjectAnimator.ofFloat(scroll, View.TRANSLATION_Y, 0f);
+      arrival.setDuration(strong ? 590 : 430);
+      arrival.setInterpolator(t -> 1 - Meteo.springOffset(t));
+      arrival.start();
+      bar.setAlpha(.25f);
+      bar.animate().alpha(1).setDuration(260).start();
+    }
     insets();
     boolean main = name.equals("home");
     if (name.equals("intro")) bar.setVisibility(View.GONE);
@@ -341,7 +435,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
           scene.invalidate();
           updatePanels(y);
           float u = max(0, min(1, y / (150 * dp)));
-          bar.setBackgroundColor(Color.argb((int) (230 * u), 10, 34, 61));
+          bar.setBackgroundColor((scene.palette.glass() & 0xffffff) | ((int) (230 * u) << 24));
           if (main && f != null && (y >= 150 * dp) != (oy >= 150 * dp))
             headline.setText(
                 title + (u >= 1 ? "   " + temp(f.n("temperature_2m")) + " " + sky(f.code) : ""));
@@ -369,22 +463,15 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
         Walker person = scene.walker;
         GlassPrompt prompt =
             new GlassPrompt()
-                .setTitle("今日穿搭  ·  体感 " + temp(f.n("apparent_temperature")))
+                .setTitle(
+                    "今日穿搭  ·  "
+                        + (Double.isFinite(f.n("apparent_temperature")) ? "体感 " : "气温 ")
+                        + temp(person.feels))
                 .setMessage(
-                    (person.fixed ? "当前固定穿搭  ·  " + person.styleName + "\n\n" : "")
-                        + "天气建议  ·  "
+                    (p.getBoolean("autoOutfit", true) ? "" : "自动换装已关闭，人物保留上次穿搭。\n\n")
                         + person.outfit
-                        + "。\n根据体感温度、天气和风速推算，仅供参考。");
-        if (person.fixed) {
-          prompt
-              .setNegativeButton("保持固定", null)
-              .setPositiveButton(
-                  "自动换装",
-                  (d, i) -> {
-                    p.edit().putInt("look", 0).apply();
-                    home();
-                  });
-        } else prompt.setPositiveButton("知道了", null);
+                        + "。");
+        prompt.setPositiveButton("知道了", null);
         prompt.show();
         return true;
       }
@@ -585,7 +672,6 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
       double t = f.n("apparent_temperature"), u = f.hour("uv_index", max(0, f.start - 1));
       boolean wet = f.day("precipitation_probability_max", 0) >= 40 || f.n("precipitation") > 0;
       text(g, "本地计算，仅供参考，非官方预警", 13, ACCENT);
-      if (scene.walker.fixed) text(g, "人物固定穿搭  ·  " + scene.walker.styleName, 13, SOFT);
       text(g, "穿衣建议  ·  " + scene.walker.outfit, 15, WHITE);
       metric(g, "雨具", wet ? "随身带伞" : "降水风险较低");
       metric(g, "洗车", wet || f.day("precipitation_probability_max", 1) > 45 ? "建议推迟" : "可安排");
@@ -707,6 +793,12 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
       }
       try {
         dialog.show();
+        if (transitions()) {
+          sheet.setAlpha(.2f);
+          sheet.setScaleX(.94f);
+          sheet.setScaleY(.94f);
+          sheet.animate().alpha(1).scaleX(1).scaleY(1).setDuration(300).start();
+        }
         dialog.getWindow().setLayout(min(px(380), max(px(120), root.getWidth() - px(40))), W);
       } catch (WindowManager.BadTokenException closed) {
         // The activity was closed while processing the input event.
@@ -1082,12 +1174,16 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
   }
 
   void toggle(LinearLayout g, String title, String key, Runnable next) {
+    toggle(g, title, key, false, next);
+  }
+
+  void toggle(LinearLayout g, String title, String key, boolean fallback, Runnable next) {
     Switch s = new Switch(this);
     s.setText(title);
     s.setTextColor(WHITE);
     s.setTextSize(16);
     s.setMinHeight(px(48));
-    s.setChecked(p.getBoolean(key, false));
+    s.setChecked(p.getBoolean(key, fallback));
     g.addView(s, M, W);
     s.setOnCheckedChangeListener(
         (v, on) -> {
@@ -1193,76 +1289,44 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
 
   void wardrobePage() {
     base("sub", "人物与穿搭");
-    int gender = p.getInt("person", 0), look = p.getInt("look", 0);
-    Glass top = panel("首页人物");
-    pick(top, "人物", "person", new String[] {"男生", "女生"}, 0, this::wardrobePage);
-    Switch auto = new Switch(this);
-    auto.setText("按季节和天气自动换装");
-    auto.setTextSize(15);
-    auto.setTextColor(WHITE);
-    auto.setChecked(look == 0);
-    auto.setMinHeight(px(45));
-    top.addView(auto, M, W);
-    auto.setOnCheckedChangeListener(
-        (v, enabled) -> {
-          p.edit()
-              .putInt("look", enabled ? 0 : scene.walker == null ? 1 : scene.walker.style + 1)
-              .apply();
+    Glass options = panel("");
+    pick(options, "人物", "person", new String[] {"男生", "女生"}, 0, this::wardrobePage);
+    toggle(
+        options,
+        "按气候自动换装",
+        "autoOutfit",
+        true,
+        () -> {
+          if (p.getBoolean("autoOutfit", true)) p.edit().remove("heldOutfit").apply();
+          else
+            p.edit()
+                .putInt("heldOutfit", scene.walker == null ? 0 : scene.walker.style + 1)
+                .apply();
           wardrobePage();
         });
-    text(top, "点击下方服装可固定款式。穿衣建议始终按实际天气计算。", 13, SOFT);
-    String[] names = {"春日", "盛夏", "金秋", "冬雪"};
-    for (int season = 0; season < 4; season++) {
-      Glass g = panel(names[season]);
-      LinearLayout choices = row(g);
-      for (int variant = 0; variant < 2; variant++) {
-        int choice = season * 2 + variant + 1;
-        Walker model = new Walker(null, gender, choice);
-        boolean selected =
-            look == choice || look == 0 && scene.walker != null && scene.walker.style == choice - 1;
-        LinearLayout tile = new LinearLayout(this);
-        tile.setOrientation(LinearLayout.VERTICAL);
-        choices.addView(tile, new LinearLayout.LayoutParams(0, W, 1));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(px(19));
-        bg.setColor(selected ? 0x3695ddff : 0x08000000);
-        if (selected) bg.setStroke(px(1), ACCENT);
-        tile.setBackground(bg);
-        View preview =
-            new View(this) {
-              protected void onDraw(Canvas canvas) {
-                float scale = min(getWidth() / 84f, getHeight() / 118f);
-                model.figure(canvas, getWidth() * .48f, getHeight() * .92f, scale, 1, 0, 0);
-              }
-            };
-        tile.addView(preview, M, px(112));
-        TextView title =
-            text(tile, (selected ? "✓  " : "") + model.styleName, 14, selected ? ACCENT : WHITE);
-        title.setGravity(Gravity.CENTER);
-        title.setPadding(0, 0, 0, px(10));
-        tile.setOnClickListener(
-            v -> {
-              int y = scroll.getScrollY();
-              p.edit().putInt("look", choice).apply();
-              wardrobePage();
-              scroll.post(() -> scroll.scrollTo(0, y));
-            });
-      }
-    }
   }
 
   void theme() {
     base("sub", "视觉与动效");
     Glass g = panel("外观");
     pick(g, "主题", "theme", new String[] {"自然原境", "极冰透明", "暗夜黑晶", "极光幻彩", "跟随系统"}, 0, this::theme);
-    if (p.getInt("theme", 0) == 4) text(g, scene.night ? "当前随系统使用暗色外观" : "当前随系统使用浅色外观", 14, ACCENT);
-    else pick(g, "昼夜", "light", new String[] {"当地昼夜", "跟随系统", "夜晚", "白天"}, 0, this::theme);
+    if (p.getInt("theme", 0) == 4)
+      text(g, scene.theme == 2 ? "当前随系统使用暗色外观" : "当前随系统使用浅色外观", 14, ACCENT);
+    else pick(g, "玻璃明暗", "light", new String[] {"当地昼夜", "跟随系统", "深色", "浅色"}, 0, this::theme);
+    text(g, "天空随城市当地时间和天气变化。", 14, SOFT);
     pick(g, "场景画质", "quality", new String[] {"高画质", "均衡", "省电", "静态"}, 1, this::theme);
     toggle(g, "传感器视差", "tilt", this::motion);
+    pick(g, "页面转场与滚动淡入", "effects", new String[] {"明显", "轻柔", "关闭"}, 0, this::theme);
+    if (!android.animation.ValueAnimator.areAnimatorsEnabled())
+      text(g, "系统已停用动画，请检查系统的移除动画或省电设置。", 14, SOFT);
     toggle(g, "关闭贴屏雨雪", "noWindow", null);
+    slider(g, "液态玻璃 · 水滴折射", "lens", 75, 100, () -> updatePanels(scroll.getScrollY()));
+    text(g, "调整卡片和弹窗的弧形折射与边缘高光。滑到最左侧可关闭水滴质感。", 14, SOFT);
+    if (scene.quality == 3 || p.getInt("motion", 70) == 0)
+      text(g, "当前天气动画已暂停。请选择非静态画质，并提高动画强度。", 14, SOFT);
     slider(
         g,
-        "动画强度",
+        "天气动画强度",
         "motion",
         70,
         100,
@@ -1392,7 +1456,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     logo.setImageResource(R.drawable.crystal);
     body.addView(logo, M, px(88));
     text(body, "乐游天气", 28, WHITE).setGravity(Gravity.CENTER);
-    text(body, "Leyo Weather   ·   v1.0.1", 15, WHITE).setGravity(Gravity.CENTER);
+    text(body, "Leyo Weather   ·   v1.0.2", 15, WHITE).setGravity(Gravity.CENTER);
     gap(body, 24);
     Glass g = panel("开发者");
     text(g, "By:Dons", 22, WHITE);
@@ -1498,21 +1562,24 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     update.run();
     gap(body, 12);
     Glass g = panel(id < 0 ? "仅预览，添加后可按编号独立编辑" : "独立设置 · 自动保存");
-    pick(
-        g,
-        "底色",
-        key + "color",
-        new String[] {"深海", "墨黑", "丁香", "松绿", "冰白"},
-        0,
-        () -> custom(k, id));
-    pick(g, "文字", key + "ink", new String[] {"白", "蓝", "金", "黑"}, 0, () -> custom(k, id));
+    boolean auto = Widgets.follow(p, key);
+    toggle(g, "跟随系统明暗主题", key + "auto", auto, () -> custom(k, id));
+    if (!auto) {
+      pick(
+          g,
+          "底色",
+          key + "color",
+          new String[] {"深海", "墨黑", "丁香", "松绿", "冰白"},
+          0,
+          () -> custom(k, id));
+      pick(g, "文字", key + "ink", new String[] {"白", "蓝", "金", "黑"}, 0, () -> custom(k, id));
+    }
     slider(g, "不透明度", key + "alpha", 65, 100, update);
     slider(g, "边框", key + "edge", 1, 6, update);
     slider(g, "圆角", key + "radius", k == 4 ? 100 : 28, 100, update);
     slider(g, "高光", key + "shine", 35, 100, update);
     slider(g, "字体", key + "font", 10, 18, update);
     toggle(g, "紧凑布局", key + "compact", update);
-    toggle(g, "跟随系统夜间", key + "auto", update);
     JSONArray arr = db.cities();
     String[] options = new String[arr.length() + 1];
     options[0] = "当前城市";
@@ -1532,6 +1599,24 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
                               key + "city", i == 0 ? "" : arr.optJSONObject(i - 1).optString("id"))
                           .apply();
                       update.run();
+                      String target = Widgets.city(db, id);
+                      if (!target.isEmpty() && db.cached(target) == null)
+                        Store.pool.execute(
+                            () -> {
+                              try {
+                                db.refresh(target, false);
+                                if (id >= 0) Widgets.update(getApplicationContext(), k, id);
+                                runOnUiThread(
+                                    () -> {
+                                      if (box.isAttachedToWindow()) update.run();
+                                    });
+                              } catch (Exception error) {
+                                runOnUiThread(
+                                    () -> {
+                                      if (box.isAttachedToWindow()) toast("该城市天气更新失败，请检查网络");
+                                    });
+                              }
+                            });
                     })
                 .show());
     link(
@@ -1562,6 +1647,9 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
 
   void alerts() {
     base("sub", "天气提醒");
+    Glass official = panel("官方气象预警");
+    link(official, "中央气象台 · 全国预警信号", () -> openPage("https://www.nmc.cn/publish/alarm.html"));
+    text(official, "在浏览器查看各地发布的预警。下方是本机预报提醒，不代表官方预警。", 14, SOFT);
     Glass g = panel("按系统调度检查，手动刷新模式下暂停");
     for (int i = 0; i < Updates.labels.length; i++)
       toggle(

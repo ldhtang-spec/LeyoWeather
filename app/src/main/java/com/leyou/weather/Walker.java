@@ -12,13 +12,9 @@ final class Walker {
   final int coat, pants, shoes, skin = 0xffffc097, hair = 0xff372831, trim = 0xfffff4d0;
   final boolean umbrella, cold, frost, hot, windy;
   final String outfit;
-  final boolean fixed;
+  final double feels;
   final long born = android.os.SystemClock.uptimeMillis();
 
-  static final String[][] styles = {
-    {"薄荷夹克", "牛仔衬衫", "海魂短袖", "运动背心", "琥珀风衣", "格纹毛衣", "橙色羽绒服", "深蓝派克服"},
-    {"樱花开衫", "浅绿风衣", "雏菊连衣裙", "条纹短袖", "焦糖大衣", "莓果针织衫", "紫色羽绒服", "雪白长大衣"}
-  };
   static final int[][] palette = {
     {
       0xff29bba4, 0xff3876be, 0xfffff6df, 0xff1cabb5, 0xffe99c22, 0xffb95039, 0xffed632e, 0xff245584
@@ -27,23 +23,17 @@ final class Walker {
   };
   final boolean female, alternate, skirt, longCoat;
   final int season, style;
-  final String styleName;
 
   Walker(Forecast f, int gender, int look) {
     female = gender == 1;
-    double t = f == null ? 19 : f.n("apparent_temperature");
-    double wind = f == null ? 0 : f.n("wind_speed_10m");
-    int auto =
-        f == null
-            ? 0
-            : wardrobe(
-                f.time.getMonthValue(), f.raw.optDouble("latitude") < 0, t, snow(f.code), wind);
-    int recommended = auto * 2 + (f == null ? 0 : f.time.getDayOfYear() % 2);
-    fixed = look > 0 && look <= 8;
-    style = fixed ? look - 1 : recommended;
+    double t = f.n("apparent_temperature");
+    double wind = f.n("wind_speed_10m");
+    feels = Double.isFinite(t) ? t : f.n("temperature_2m");
+    int recommended = clothing(feels, snow(f.code), wind, female);
+    style = look >= 1 && look <= 8 ? look - 1 : recommended;
     season = style / 2;
     alternate = style % 2 == 1;
-    styleName = styles[gender][style];
+
     frost = season == 3;
     cold = season >= 2;
     hot = season == 1;
@@ -55,18 +45,42 @@ final class Walker {
     highlight = Scene.blend(coat, 0xffffffff, .29f);
     shade = Scene.blend(coat, 0xff282544, .34f);
     cloth = satin(-14, 14, highlight, coat, shade);
+    quilt =
+        new LinearGradient(
+            0,
+            0,
+            0,
+            7.5f,
+            new int[] {
+              Scene.blend(coat, 0xff291831, .38f),
+              highlight,
+              coat,
+              shade,
+              Scene.blend(shade, 0xff231631, .42f)
+            },
+            new float[] {0, .22f, .5f, .86f, 1},
+            Shader.TileMode.CLAMP);
     pants = hot ? 0xff207f91 : style == 1 || style == 5 ? 0xff523a4f : 0xff223453;
     shoes = cold ? 0xff673933 : 0xfffdf3da;
-    outfit =
-        styles[gender][recommended]
-            + Meteo.accessories(female, recommended)
-            + (f == null
-                ? ""
-                : umbrella
-                    ? "，出门带伞"
-                    : windy
-                        ? "，注意防风"
-                        : snow(f.code) ? "，雪天注意防滑" : f.code >= 95 ? "，雷雨时尽量留在室内" : "");
+    String advice = clothes(female, recommended);
+    if (f != null) {
+      double low = feels;
+      boolean rainSoon = false;
+      for (int i = f.start; i < f.start + 4; i++) {
+        double next = f.hour("apparent_temperature", i);
+        if (Double.isFinite(next)) low = Math.min(low, next);
+        rainSoon |= f.hour("precipitation_probability", i) >= 60;
+      }
+      if (feels < -10) advice += "，内加抓绒层和保暖裤";
+      if (snow(f.code)) advice += "，雪天穿防滑鞋";
+      else if (f.code >= 95) advice += "，雷雨时尽量留在室内";
+      else if (umbrella) advice += "，出门带伞";
+      else if (f.code >= 51 || rainSoon) advice += "，备好防水外层";
+      if (windy) advice += "，外层注意防风";
+      if (feels - low >= 5 && low < 21)
+        advice += "。未来4小时体感下降明显，" + (low < 5 ? "备好保暖层" : "带件可穿脱的外套");
+    }
+    outfit = advice;
     p.setStrokeCap(Paint.Cap.ROUND);
     p.setStrokeJoin(Paint.Join.ROUND);
   }
@@ -174,7 +188,7 @@ final class Walker {
       new RadialGradient(0, 0, 3.6f, 0x99ff796f, 0x00ff7456, Shader.TileMode.CLAMP);
   private final Shader shadow =
       new RadialGradient(0, 0, 26, 0x80041a34, 0x00031b33, Shader.TileMode.CLAMP);
-  private final Shader cloth;
+  private final Shader cloth, quilt;
   private final int highlight, shade;
 
   void draw(Canvas c, float w, float h, float speed, boolean still) {
@@ -279,7 +293,55 @@ final class Walker {
     c.restore();
   }
 
+  // Curved baffles overlap at the stitched edges. Their centres catch the light.
+  void puffer(Canvas c) {
+    box(c, shade, -14, -39, 14, -34, 2);
+    for (int i = 0; i < 5; i++) {
+      c.save();
+      c.translate(0, -65 + i * 6);
+      float width = i == 0 ? .91f : i == 1 ? 1.03f : female && i == 3 ? .91f : 1;
+      c.scale(width, 1);
+      wash(
+          c,
+          quilt,
+          "M -14 0 Q 0 1.5 14 0 C 17 0 17 6 14 6.4 Q 1 8.4 -14 6.4 C -17 6 -17 0 -14 0 Z");
+      fill(c, 0x330e1738, "M 10 0 Q 15 3 10 7 L 14 6.4 C 17 6 17 0 14 0 Z");
+      stroke(c, 0x6bffffff, .65f, "M -13 1.5 Q -10 1 -6 1.8");
+      c.restore();
+    }
+    line(c, 0xff3b2e40, 1.65f, -2, -63, -2, -35);
+    line(c, 0xffe0dbcd, .56f, -2.2f, -62, -2.2f, -35);
+    box(c, 0xffffe3a6, -3.1f, -58, -1, -54, .6f);
+    stroke(c, shade, 1.8f, "M -12 -45 L -8 -41 M 7 -41 L 11 -45");
+    stroke(c, highlight, .65f, "M -12 -44 L -8 -40 M 7 -40 L 11 -44");
+    wash(c, cloth, "M -14 -62 Q -17 -71 -9 -70 Q 0 -67 9 -70 Q 17 -71 14 -62 Q 0 -56 -14 -62 Z");
+    stroke(c, highlight, 1.25f, "M -12 -68 Q -2 -64 12 -68");
+  }
+
+  void puffSleeve(Canvas c, float x, float y, float endX, float endY, boolean lower, boolean rear) {
+    float length = (float) hypot(endX - x, endY - y);
+    c.save();
+    c.translate(x, y);
+    c.rotate((float) toDegrees(atan2(endY - y, endX - x)) - 90);
+    for (int i = 0; i < 3; i++) {
+      float r = (lower ? 6.8f : 7.8f) - i * .45f;
+      c.save();
+      c.translate(0, i * length / 3 - (lower ? 2 : 3));
+      c.scale(r / 7, (length / 3 + 4) / 7.5f);
+      wash(c, quilt, "M -5 0 Q 0 -1 5 0 C 8 1 8 6 5 7 Q 0 8 -5 7 C -8 6 -8 1 -5 0 Z");
+      if (rear) box(c, 0x28152549, -6, 0, 6, 7, 3);
+      else line(c, 0x66ffffff, 1, -4, 1, -2, 1.3f);
+      c.restore();
+    }
+    if (lower) box(c, shade, -5, length - 2, 5, length + 2, 1);
+    c.restore();
+  }
+
   void torso(Canvas c, float age) {
+    if (style == 6) {
+      puffer(c);
+      return;
+    }
     // Shoulder seams slope away from a visible neck; the waist stays over the hips.
     if (skirt || longCoat) {
       c.save();
@@ -306,15 +368,7 @@ final class Walker {
     wash(c, cloth, body);
     c.save();
     c.clipPath(path(body));
-    if (frost && !alternate) {
-      for (int j = 0; j < 3; j++) {
-        c.save();
-        c.translate(0, 7 * j);
-        stroke(c, shade, 1.35f, "M -13 -55 Q -2 -52 13 -55");
-        stroke(c, 0x55ffffff, .8f, "M -13 -54 Q -2 -51 13 -54");
-        c.restore();
-      }
-    } else if (hot && !skirt && (!alternate || female)) {
+    if (hot && !skirt && (!alternate || female)) {
       for (int j = 0; j < 4; j++) line(c, 0xff285381, 2.4f, -14, -56 + j * 5, 14, -56 + j * 5);
     } else if (style == 5) {
       for (int j = -2; j <= 2; j++) {
@@ -368,7 +422,10 @@ final class Walker {
     if (!rear && !hot) line(c, 0x51ffffff, 1.3f, shoulder + 1, -119, elbow + 2, -98);
     if (hot && (!alternate || female))
       line(c, coat, 8, shoulder, -118, (shoulder + elbow) * .5f, -108);
-    if (!hot) line(c, shade, 1.9f, hand - 2.7f, wrist + 1, hand + 2.7f, wrist + 1);
+    if (style == 6) {
+      puffSleeve(c, shoulder, -118, elbow, -97, false, rear);
+      puffSleeve(c, elbow, -97, hand, wrist, true, rear);
+    } else if (!hot) line(c, shade, 1.9f, hand - 2.7f, wrist + 1, hand + 2.7f, wrist + 1);
     dot(c, frost ? 0xff26354f : skin, hand, wrist + 4, 3.95f);
     dot(c, frost ? 0xff415572 : 0xffffd9b6, hand - 1.7f, wrist + 2.5f, 1.5f);
     if (!female && !rear && rest > .8f) {

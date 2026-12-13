@@ -4,6 +4,38 @@ import java.time.*;
 import java.util.*;
 
 class Meteo {
+  record SkyTime(boolean night, float x, float y, float light, float warmth) {}
+
+  static boolean clearSky(int code, double cloud, double precipitation, double snow) {
+    return code >= 0 && code <= 2 && !(cloud >= 85) && !(precipitation > 0) && !(snow > 0);
+  }
+
+  static SkyTime skyTime(int now, int rise, int set, boolean isDay) {
+    if (rise < 0 || set <= rise || set > 86400) {
+      // Polar day/night or unavailable ephemeris. Never invent a local sunrise.
+      return new SkyTime(!isDay, .5f, .21f, isDay ? 1 : 0, 0);
+    }
+    boolean dark = now < rise || now >= set;
+    int noon = rise < 43200 && set > 43200 ? 43200 : (rise + set) / 2;
+    float u =
+        dark
+            ? (now < rise ? now + 86400 - set : now - set) / (float) (86400 - set + rise)
+            : now < noon
+                ? .5f * (now - rise) / (noon - rise)
+                : .5f + .5f * (now - noon) / (set - noon);
+    int edge = Math.min(now - rise, set - now);
+    float light = edgeAlpha(edge + 2100, 4200);
+    float warmth = 1 - edgeAlpha(Math.abs(edge), 3600);
+    return new SkyTime(
+        dark, .115f + .77f * u, .403f - .25f * (float) Math.sin(Math.PI * u), light, warmth);
+  }
+
+  // One overshoot and a small settling motion, with zero residual offset at rest.
+  static float springOffset(float fraction) {
+    float t = Math.max(0, Math.min(1, fraction));
+    return (float) ((1 - t) * (1 - t) * (1 - t) * (Math.cos(9 * t) + Math.sin(9 * t) / 3));
+  }
+
   static float edgeAlpha(int visible, int distance) {
     float v = Math.max(0f, Math.min(1f, visible / (float) distance));
     return v * v * (3 - 2 * v);
@@ -29,13 +61,31 @@ class Meteo {
     };
   }
 
-  static int wardrobe(int month, boolean south, double feels, boolean snow, double wind) {
-    int local = (month - 1 + (south ? 6 : 0)) % 12 + 1;
-    if (feels < 5 || snow) return 3;
-    if (feels >= 26) return 1;
-    if (feels < 14 || wind >= 30) return 2;
-    if (local >= 6 && local <= 8 && feels >= 21) return 1;
-    return local >= 9 && local <= 11 ? 2 : 0;
+  // Apparent temperature already includes wind chill. Avoid subtracting it twice.
+  static int clothing(double t, boolean snow, double wind, boolean female) {
+    if (t < -5) return 6;
+    if (snow || t < 5) return 7;
+    if (t < 10) return 4;
+    if (t < 15) return wind >= 25 ? 4 : 5;
+    if (t < 20 || wind >= 30 && t < 24) return female ? 1 : 0;
+    if (t < 24) return female ? 0 : 1;
+    if (t < 30) return female ? 3 : 2;
+    return female ? 2 : 3;
+  }
+
+  static String clothes(boolean female, int style) {
+    String garment =
+        switch (style) {
+          case 0 -> female ? "薄开衫" : "轻便夹克";
+          case 1 -> female ? "薄风衣" : "长袖衬衫";
+          case 2 -> female ? "轻薄连衣裙" : "透气短袖";
+          case 3 -> female ? "透气短袖" : "轻薄背心";
+          case 4 -> female ? "毛衣外搭厚大衣" : "毛衣外搭防风外套";
+          case 5 -> "保暖针织衫";
+          case 6 -> "保暖内衣、厚羽绒服";
+          default -> female ? "厚毛衣、保暖长大衣" : "厚毛衣、加厚派克服";
+        };
+    return garment + accessories(female, style);
   }
 
   static String airGrade(int index) {

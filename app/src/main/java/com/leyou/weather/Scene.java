@@ -16,13 +16,149 @@ class Scene extends View {
   final Random random = new Random(73);
   final SharedPreferences prefs;
   final Bitmap hills, cloud;
-  final boolean night, snowing, rain, storm, fog, ice, twilight;
+  final boolean snowing, rain, storm, fog, ice, clear;
+  final Forecast forecast;
+  boolean night, twilight;
   final int code, quality, theme;
-  final float breeze, sunX, sunY, amount;
+  final float breeze, amount;
+  float sunX, sunY, warmth;
   float shift, tilt;
   boolean running;
   final float[] seeds = new float[1200];
-  final int top, horizon, water;
+  int top, horizon;
+  final int water, dayTop, dayEdge;
+
+  record Palette(
+      int zenith,
+      int haze,
+      int nightSky,
+      int nightHaze,
+      int lake,
+      int depth,
+      int glass,
+      int dawn,
+      int sunset) {}
+
+  static final Palette[] PALETTES = {
+    new Palette(
+        0xff225d55,
+        0xffffcf95,
+        0xff061d20,
+        0xff457363,
+        0xff34796b,
+        0xff082f2d,
+        0xff0b342b,
+        0xffffc991,
+        0xffff854f),
+    new Palette(
+        0xff16739b,
+        0xffdaf9ff,
+        0xff061930,
+        0xff4485ac,
+        0xff3d9db9,
+        0xff062944,
+        0xff174a6a,
+        0xffffd8ce,
+        0xffffad8b),
+    new Palette(
+        0xff18171f,
+        0xff87768d,
+        0xff08080e,
+        0xff372d47,
+        0xff453c51,
+        0xff0b0a11,
+        0xff0e0c16,
+        0xffb17e91,
+        0xffa35f75),
+    new Palette(
+        0xff693875,
+        0xffffaecc,
+        0xff230f39,
+        0xff964c92,
+        0xff30af9f,
+        0xff251431,
+        0xff421841,
+        0xffefabaa,
+        0xffff7393)
+  };
+  final Palette palette;
+  int skyMiddle;
+
+  Shader skyGradient(float h) {
+    return new LinearGradient(
+        0,
+        0,
+        0,
+        h * .49f,
+        new int[] {top, skyMiddle, horizon},
+        new float[] {0, .58f, 1},
+        Shader.TileMode.CLAMP);
+  }
+
+  private ColorFilter mountainTint;
+  private long litMinute = Long.MIN_VALUE;
+
+  boolean darkGlass() {
+    int mode = prefs.getInt("theme", 0) == 4 ? 1 : prefs.getInt("light", 0);
+    return mode == 0
+        ? night
+        : mode == 1 ? (getResources().getConfiguration().uiMode & 48) == 32 : mode == 2;
+  }
+
+  void updateLight() {
+    long minute = System.currentTimeMillis() / 60000;
+    if (litMinute == minute) return;
+    litMinute = minute;
+    Forecast f = forecast;
+    LocalDateTime now = f == null ? LocalDateTime.now() : LocalDateTime.now(f.zone);
+    int rise = -1, set = -1;
+    if (f != null) {
+      int index = (int) (now.toLocalDate().toEpochDay() - f.time.toLocalDate().toEpochDay());
+      if (index < 0 || index >= 15) index = 0;
+      try {
+        rise = LocalTime.parse(f.sun("sunrise", index)).toSecondOfDay();
+        set = LocalTime.parse(f.sun("sunset", index)).toSecondOfDay();
+      } catch (java.time.format.DateTimeParseException ignored) {
+      }
+    } else {
+      rise = 21600;
+      set = 64800;
+    }
+    SkyTime sky =
+        skyTime(now.toLocalTime().toSecondOfDay(), rise, set, f == null || f.n("is_day") == 1);
+    night = sky.night();
+    sunX = sky.x();
+    sunY = sky.y();
+    warmth = clear ? sky.warmth() : 0;
+    twilight = warmth > .2f;
+    float light = sky.light();
+    top = blend(palette.nightSky(), dayTop, light);
+    horizon =
+        blend(
+            clear ? palette.nightHaze() : blend(palette.nightHaze(), 0xff273143, .45f),
+            dayEdge,
+            light);
+    horizon =
+        blend(
+            horizon,
+            sunX < .5f && !night || sunX > .5f && night ? palette.dawn() : palette.sunset(),
+            warmth * .93f);
+    skyMiddle = blend(top, horizon, .49f);
+    if (theme == 3 && clear)
+      skyMiddle = blend(skyMiddle, night ? 0xff36b9a7 : 0xffdb5c9a, night ? .44f : .52f);
+    mountainTint =
+        light < 1
+            ? new PorterDuffColorFilter(
+                Color.argb(
+                    (int) (176 * (1 - light)),
+                    Color.red(palette.nightSky()),
+                    Color.green(palette.nightSky()),
+                    Color.blue(palette.nightSky())),
+                PorterDuff.Mode.SRC_ATOP)
+            : null;
+    frost = null;
+    invalidate();
+  }
 
   static int blend(int a, int b, float f) {
     return Color.rgb(
@@ -33,55 +169,40 @@ class Scene extends View {
 
   Scene(Context context, Forecast f) {
     super(context);
+    forecast = f;
     prefs = Store.get(context).p;
-    walker = f == null ? null : new Walker(f, prefs.getInt("person", 0), prefs.getInt("look", 0));
+    boolean auto = prefs.getBoolean("autoOutfit", true);
+    int locked = auto ? 0 : prefs.getInt("heldOutfit", 0);
+    walker = f == null ? null : new Walker(f, prefs.getInt("person", 0), locked);
+    if (!auto && locked == 0 && walker != null)
+      prefs.edit().putInt("heldOutfit", walker.style + 1).apply();
     quality = prefs.getInt("quality", 1);
     for (int i = 0; i < seeds.length; i++) seeds[i] = random.nextFloat();
     code = f == null ? 1 : f.code;
     storm = code >= 95;
-    snowing = snow(code);
-    rain = code >= 51 && !snowing;
+    snowing = snow(code) || f != null && f.n("snowfall") > 0;
+    rain = (code >= 51 || f != null && f.n("precipitation") > 0) && !snowing;
+    clear = f == null || clearSky(code, f.n("cloud_cover"), f.n("precipitation"), f.n("snowfall"));
     fog = code == 45 || code == 48;
     ice = f != null && f.n("temperature_2m") < -15;
     breeze = f == null ? 1 : 1 + (float) f.n("wind_speed_10m") / 15;
     amount = f == null ? 0 : (float) f.n("precipitation");
     LocalDateTime now = f == null ? LocalDateTime.now() : LocalDateTime.now(f.zone);
-    float progress = .44f;
-    if (f != null && !f.sun("sunrise", 0).equals("—") && !f.sun("sunset", 0).equals("—")) {
-      int a = LocalTime.parse(f.sun("sunrise", 0)).toSecondOfDay(),
-          b = LocalTime.parse(f.sun("sunset", 0)).toSecondOfDay();
-      if (b > a) progress = (now.toLocalTime().toSecondOfDay() - a) / (float) (b - a);
-    }
-    twilight = abs(progress - .5) < .58 && abs(progress - .5) > .41;
     int selection = prefs.getInt("theme", 0);
     int mode = selection == 4 ? 1 : prefs.getInt("light", 0);
-    night =
-        mode == 1
-            ? (getResources().getConfiguration().uiMode & 48) == 32
-            : mode == 2 || mode == 0 && f != null && f.n("is_day") == 0 && !twilight;
-    sunX = .83f - .18f * progress;
-    sunY = .414f - .225f * (float) sin(PI * progress);
-    theme = selection == 4 ? (night ? 2 : 1) : selection;
-    top =
-        night
-            ? 0xff050e27
-            : theme == 2
-                ? 0xff101732
-                : theme == 3
-                    ? 0xff493e93
-                    : storm
-                        ? 0xff192639
-                        : code >= 3 ? 0xff344e70 : theme == 1 ? 0xff1479bb : 0xff0a4d96;
-    horizon =
-        night
-            ? 0xff34467a
-            : twilight ? 0xffffad6d : theme == 3 ? 0xff83dbcf : code >= 3 ? 0xffb3c4d4 : 0xffb8e6ff;
-    water = night ? 0xff08152b : theme == 3 ? 0xff202045 : 0xff062947;
+    boolean dark = mode == 1 ? (getResources().getConfiguration().uiMode & 48) == 32 : mode == 2;
+    theme = selection == 4 ? (dark ? 2 : 1) : selection;
+    palette = PALETTES[theme];
+    float cover = clear ? 0 : storm ? .65f : fog ? .53f : .39f;
+    dayTop = blend(palette.zenith(), storm ? 0xff1a2029 : 0xff52606c, cover);
+    dayEdge = blend(palette.haze(), storm ? 0xff687781 : 0xffb7c5ce, cover);
+    horizon = dayEdge;
+    water = palette.depth();
     hills = Bitmap.createBitmap(720, 820, Bitmap.Config.ARGB_8888);
     Canvas c = new Canvas(hills);
     p.setShader(
         new LinearGradient(
-            0, 206, 0, 780, blend(horizon, 0xff15628a, .54f), water, Shader.TileMode.CLAMP));
+            0, 206, 0, 780, blend(horizon, palette.lake(), .78f), water, Shader.TileMode.CLAMP));
     c.drawRect(0, 206, 720, 820, p);
     p.setShader(null);
     boolean autumn = now.getMonthValue() >= 9 && now.getMonthValue() <= 10;
@@ -115,7 +236,7 @@ class Scene extends View {
           float cap =
               max(0, (ice || snowing || now.getMonthValue() == 12 ? 142 : 86) - y)
                   * (.25f + random.nextFloat() * .65f);
-          p.setColor(blend(horizon, 0xffffffff, night ? .06f : .48f));
+          p.setColor(blend(horizon, 0xffffffff, .48f));
           c.drawLine(x, y, x + cap * .5f, y + cap, p);
         }
         if (layer >= 3 && x % 3 == 0 && abs(x - 360) > 140) {
@@ -171,6 +292,7 @@ class Scene extends View {
         pixels[i] = (pixels[i] & 0xffffff) | ((int) (Color.alpha(pixels[i]) * edge * grain) << 24);
       }
     cloud.setPixels(pixels, 0, 480, 0, 0, 480, 240);
+    updateLight();
   }
 
   final RectF rect = new RectF();
@@ -181,10 +303,10 @@ class Scene extends View {
     c.save();
     c.translate(0, -shift);
     p.setAlpha(255);
-    p.setShader(new LinearGradient(0, 0, 0, h * .49f, top, horizon, Shader.TileMode.CLAMP));
+    p.setShader(skyGradient(h));
     c.drawRect(0, 0, w, h, p);
     p.setShader(null);
-    if (night && code < 3) {
+    if (night && clear) {
       for (int i = 0; i < 360; i += 3) {
         p.setColor(0xaaffffff);
         c.drawCircle(w * seeds[i], h * .45f * seeds[i + 1], seeds[i + 2] * 2, p);
@@ -196,13 +318,13 @@ class Scene extends View {
         float dx = (float) sqrt(r * r - y * y);
         float sign = phase < PI ? 1 : -1;
         c.drawLine(
-            w * .76f + sign * dx,
-            h * .215f + y,
-            w * .76f + sign * dx * (float) cos(phase),
-            h * .215f + y,
+            w * sunX + sign * dx,
+            h * sunY + y,
+            w * sunX + sign * dx * (float) cos(phase),
+            h * sunY + y,
             p);
       }
-    } else if (!night && code < 3) {
+    } else if (!night && clear) {
       float x = w * sunX, y = h * sunY;
       p.setShader(
           new RadialGradient(
@@ -214,12 +336,12 @@ class Scene extends View {
               Shader.TileMode.CLAMP));
       c.drawCircle(x, y, w * .37f, p);
       p.setShader(null);
-      p.setColor(0xfffff8d9);
+      p.setColor(blend(0xfffff8d9, 0xffffb064, warmth));
       c.drawCircle(x, y, w * .047f, p);
     }
     for (int j = 0; j < 3; j++) {
       float x = (t * breeze * (3 + j * 2) + j * w * .42f) % w, y = h * (.11f + j * .087f);
-      p.setAlpha(night ? 20 : code == 0 ? 32 : code < 3 ? 100 : storm ? 40 : 155);
+      p.setAlpha(night ? clear ? 20 : 57 : !clear ? storm ? 62 : 155 : code == 0 ? 32 : 100);
       for (int k = -1; k < 1; k++) {
         rect.set(x + k * w, y, x + (k + 1) * w, y + h * (fog ? .16f : .21f));
         c.drawBitmap(cloud, null, rect, p);
@@ -227,7 +349,9 @@ class Scene extends View {
     }
     p.setAlpha(255);
     rect.set(-w * .045f + tilt, h * .366f, w * 1.045f + tilt, h * 1.12f);
+    p.setColorFilter(mountainTint);
     c.drawBitmap(hills, null, rect, p);
+    p.setColorFilter(null);
     if (fog || snowing || rain) c.drawColor(fog ? 0x77879cb2 : snowing ? 0x4496b4cb : 0x440a192d);
     if (fog || snowing || twilight) {
       for (int n = 0; n < 2; n++) {
@@ -289,7 +413,13 @@ class Scene extends View {
     p.setAlpha(255);
     p.setShader(
         new LinearGradient(
-            0, h * .34f, w * .78f, h * .26f, 0x66052248, 0x00052248, Shader.TileMode.CLAMP));
+            0,
+            h * .34f,
+            w * .78f,
+            h * .26f,
+            (water & 0xffffff) | 0x88000000,
+            water & 0xffffff,
+            Shader.TileMode.CLAMP));
     c.drawRect(0, 0, w, h * 1.1f, p);
     p.setShader(null);
     c.restore();
@@ -314,9 +444,10 @@ class Scene extends View {
     Bitmap layer = Bitmap.createBitmap(x, y, Bitmap.Config.ARGB_8888);
     Canvas c = new Canvas(layer);
     Paint tint = new Paint(Paint.FILTER_BITMAP_FLAG);
-    tint.setShader(new LinearGradient(0, 0, 0, y * .49f, top, horizon, Shader.TileMode.CLAMP));
+    tint.setShader(skyGradient(y));
     c.drawRect(0, 0, x, y, tint);
     tint.setShader(null);
+    tint.setColorFilter(mountainTint);
     c.drawBitmap(hills, null, new RectF(-x * .045f, y * .366f, x * 1.045f, y * 1.12f), tint);
     if (fog || snowing || rain) c.drawColor(fog ? 0x77879cb2 : snowing ? 0x4496b4cb : 0x440a192d);
     frostWidth = w;

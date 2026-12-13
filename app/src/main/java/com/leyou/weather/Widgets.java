@@ -33,7 +33,7 @@ public class Widgets extends AppWidgetProvider {
   static final Class<?>[] types = {
     W0.class, W1.class, W2.class, W3.class, W4.class, W5.class, W6.class
   };
-  static String[] names = {"天气时钟", "综合天气", "多日天气", "极简天气", "水晶指针", "数字时钟", "空气质量"};
+  static String[] names = {"天气时钟", "综合天气", "多日天气", "极简天气", "水晶指针天气", "数字时钟天气", "空气质量"};
   static int[] colors = {0xff12365c, 0xff0a1220, 0xff485280, 0xff236464, 0xfff2f8ff};
   static int[] inks = {Color.WHITE, 0xffc8eeff, 0xffffdfaa, 0xff101c2a};
 
@@ -80,7 +80,11 @@ public class Widgets extends AppWidgetProvider {
     return s.city(chosen).length() > 0 ? chosen : s.active();
   }
 
-  static Bitmap render(Context ctx, int k, int id, int width, int height) {
+  static boolean follow(SharedPreferences p, String key) {
+    return p.getBoolean(key + "auto", !p.contains(key + "ink") && !p.contains(key + "color"));
+  }
+
+  static Bitmap render(Context ctx, int k, int id, int width, int height, boolean night) {
     Store s = Store.get(ctx);
     SharedPreferences p = s.p;
     String key = "w" + id;
@@ -92,10 +96,9 @@ public class Widgets extends AppWidgetProvider {
     float radius = p.getInt(key + "radius", k == 4 ? 100 : 28),
         opacity = p.getInt(key + "alpha", 65) / 100f;
     int bg = colors[p.getInt(key + "color", 0)], ink = inks[p.getInt(key + "ink", 0)];
-    if (p.getBoolean(key + "auto", false)
-        && (ctx.getResources().getConfiguration().uiMode & 48) == 32) {
-      bg = colors[1];
-      ink = Color.WHITE;
+    if (follow(p, key)) {
+      bg = night ? colors[1] : k == 4 ? 0xff39678c : colors[4];
+      ink = night || k == 4 ? Color.WHITE : inks[3];
     }
     int shine = p.getInt(key + "shine", 35);
     a.setShader(
@@ -129,18 +132,25 @@ public class Widgets extends AppWidgetProvider {
     boolean compact = p.getBoolean(key + "compact", false);
     String date = LocalDate.now().format(DateTimeFormatter.ofPattern("M月d日 E", Locale.CHINA));
     if (k == 4) return b;
-    if (k == 5 || k == 0)
+    if (k == 0 || k == 5 && h >= 68)
       label(
           c,
           a,
           k == 5 && p.getBoolean("lunar", false) ? date + " " + lunar() : date,
           k == 0 ? w * .75f : w / 2,
-          h * .78f,
-          12 * font,
+          h * (k == 5 ? .54f : .78f),
+          min(12 * font, h * .16f),
           k == 0 ? w * .43f : w * .94f);
     if (k == 5) return b;
     if (f == null) {
-      label(c, a, "打开乐游天气", k == 0 ? w * .27f : w / 2, h / 2, 14, k == 0 ? w * .46f : w * .9f);
+      label(
+          c,
+          a,
+          cid.isEmpty() ? "点击选择城市" : "点击更新天气",
+          k == 0 ? w * .27f : w / 2,
+          h / 2,
+          14,
+          k == 0 ? w * .46f : w * .9f);
       return b;
     }
     boolean fahr = p.getBoolean("F", false);
@@ -185,12 +195,19 @@ public class Widgets extends AppWidgetProvider {
       return b;
     }
     if (k == 0 || k == 3) {
-      float span = k == 0 ? w * .51f : w;
+      float span = k == 0 ? w * .49f : w;
       Plot.icon(
           c, a, span * .19f, h * .46f, min(span * .14f, h * .28f), f.code, f.n("is_day") == 1);
       a.setColor(ink);
       label(c, a, t, span * .63f, h * .31f, min(h * .4f, 27) * font, span * .52f);
-      label(c, a, title, span * .63f, h * .64f, min(h * .24f, 13) * font, span * .65f);
+      label(
+          c,
+          a,
+          Places.homeTitle(title) + " " + sky(f.code),
+          span * .63f,
+          h * .64f,
+          min(h * .24f, 13) * font,
+          span * .68f);
       if (!compact) label(c, a, stamp, span * .5f, h * .87f, min(h * .16f, 10), span * .88f);
       return b;
     }
@@ -249,14 +266,55 @@ public class Widgets extends AppWidgetProvider {
 
   static RemoteViews views(Context c, int k, int id, int w, int h) {
     RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget);
-    v.setImageViewBitmap(R.id.art, render(c, k, id, w, h));
+    Store s = Store.get(c);
+    SharedPreferences p = s.p;
+    String key = "w" + id;
+    boolean night = (c.getResources().getConfiguration().uiMode & 48) == 32;
+    boolean auto = follow(p, key);
+    int dayInk = k == 4 ? Color.WHITE : inks[3];
+    if (auto && Build.VERSION.SDK_INT >= 31) {
+      v.setIcon(
+          R.id.art,
+          "setImageIcon",
+          android.graphics.drawable.Icon.createWithBitmap(render(c, k, id, w, h, false)),
+          android.graphics.drawable.Icon.createWithBitmap(render(c, k, id, w, h, true)));
+      for (int view : new int[] {R.id.clock, R.id.conditions})
+        v.setColorInt(view, "setTextColor", dayInk, Color.WHITE);
+    } else {
+      v.setImageViewBitmap(R.id.art, render(c, k, id, w, h, night));
+      for (int view : new int[] {R.id.clock, R.id.conditions})
+        v.setTextColor(
+            view, auto ? (night ? Color.WHITE : dayInk) : inks[p.getInt(key + "ink", 0)]);
+    }
     v.setViewVisibility(R.id.dial, k == 4 ? 0 : 8);
     v.setViewVisibility(R.id.clock, k == 0 || k == 5 ? 0 : 8);
-    SharedPreferences p = Store.get(c).p;
-    v.setTextColor(R.id.clock, inks[p.getInt("w" + id + "ink", 0)]);
-    v.setTextViewTextSize(R.id.clock, 1, min(h * .39f, w * (k == 0 ? .115f : .21f)));
+    v.setViewVisibility(R.id.conditions, k == 4 || k == 5 ? 0 : 8);
+    v.setTextViewTextSize(
+        R.id.clock, 1, min(h * (k == 5 && h >= 68 ? .31f : .39f), w * (k == 0 ? .096f : .19f)));
     float d = c.getResources().getDisplayMetrics().density;
-    v.setViewPadding(R.id.clock, k == 0 ? (int) (w * .5f * d) : 0, 0, 0, (int) (h * .23f * d));
+    v.setViewPadding(
+        R.id.clock,
+        k == 0 ? (int) (w * .5f * d) : 0,
+        0,
+        0,
+        (int) (h * (k == 0 ? .23f : h >= 68 ? .50f : .35f) * d));
+    if (k == 4 || k == 5) {
+      String cid = city(s, id);
+      Forecast f = s.cached(cid);
+      String info =
+          f == null
+              ? (cid.isEmpty() ? "点击选择城市" : "点击更新天气")
+              : (f.stale() ? "过期 " : "")
+                  + Places.homeTitle(s.city(cid).optString("title"))
+                  + " "
+                  + sky(f.code)
+                  + " "
+                  + temp(f.n("temperature_2m"), p.getBoolean("F", false));
+      v.setTextViewText(R.id.conditions, info);
+      v.setTextViewTextSize(
+          R.id.conditions, 1, min(14, min(h * .23f, w * .90f / max(7, info.length() - 1))));
+      v.setViewPadding(R.id.conditions, 0, 0, 0, (int) (h * (k == 4 ? .105f : .07f) * d));
+    }
     v.setOnClickPendingIntent(
         R.id.root,
         PendingIntent.getActivity(
@@ -267,8 +325,8 @@ public class Widgets extends AppWidgetProvider {
   static void update(Context c, int k, int id) {
     AppWidgetManager m = AppWidgetManager.getInstance(c);
     Bundle b = m.getAppWidgetOptions(id);
-    int w = min(440, b.getInt("appWidgetMinWidth", 250)),
-        h = min(290, b.getInt("appWidgetMaxHeight", 100));
+    int w = max(80, min(440, b.getInt("appWidgetMinWidth", 250))),
+        h = max(40, min(290, b.getInt("appWidgetMaxHeight", 100)));
     m.updateAppWidget(id, views(c, k, id, w, h));
   }
 }
