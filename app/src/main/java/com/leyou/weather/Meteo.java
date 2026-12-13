@@ -4,6 +4,10 @@ import java.time.*;
 import java.util.*;
 
 class Meteo {
+  static int activeTheme(int selection, boolean systemDark) {
+    return selection == 4 ? (systemDark ? 2 : 1) : selection;
+  }
+
   record SkyTime(boolean night, float x, float y, float light, float warmth) {}
 
   static boolean clearSky(int code, double cloud, double precipitation, double snow) {

@@ -7,6 +7,16 @@ import org.junit.Test;
 
 public class MeteoTest {
   @Test
+  public void widgetAndSceneUseSameTheme() {
+    for (int i = 0; i < 4; i++) {
+      assertEquals(i, activeTheme(i, false));
+      assertEquals(i, activeTheme(i, true));
+    }
+    assertEquals(1, activeTheme(4, false));
+    assertEquals(2, activeTheme(4, true));
+  }
+
+  @Test
   public void citySunCrossesAtNoon() {
     int rise = 7 * 3600, set = 16 * 3600;
     SkyTime am = skyTime(9 * 3600, rise, set, true),

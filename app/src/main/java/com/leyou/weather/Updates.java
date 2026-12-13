@@ -40,19 +40,14 @@ public class Updates extends JobService {
     Store.pool.execute(
         () -> {
           Store s = Store.get(this);
-          Set<String> ids = new LinkedHashSet<>();
-          ids.add(s.active());
-          for (int k = 0; k < 7; k++)
-            for (int id : Widgets.ids(this, k)) ids.add(Widgets.city(s, id));
-          boolean failed = false;
-          for (String id : ids)
-            if (!id.isEmpty())
-              try {
-                Forecast f = s.refresh(id, false);
-                if (id.equals(s.active())) notifyWeather(s.p, f);
-              } catch (Exception e) {
-                failed = true;
-              }
+          String id = s.active();
+          if (!id.isEmpty())
+            try {
+              Forecast f = s.refresh(id, false);
+              if (id.equals(s.active())) notifyWeather(s.p, f);
+            } catch (Exception ignored) {
+              // Keep the active city cache available when the network is offline.
+            }
           Widgets.all(this);
           jobFinished(params, false);
         });

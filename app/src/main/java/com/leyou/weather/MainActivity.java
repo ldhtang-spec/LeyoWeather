@@ -297,6 +297,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     if (page.equals("home")
         || page.equals("intro")
         || page.equals("cities") && db.active().isEmpty()) finish();
+    else if (page.equals("widgetDetail")) widgets();
     else if (page.equals("sub")) settings();
     else home();
   }
@@ -903,8 +904,8 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
       db.select(o);
       message = "";
       home();
+      Store.pool.execute(() -> Widgets.all(getApplicationContext()));
       if (f == null || p.getInt("interval", 30) > 0) refresh(false);
-      else Widgets.all(this);
     } catch (Exception ex) {
       toast(ex.toString());
     }
@@ -1318,7 +1319,16 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
   void theme() {
     base("sub", "视觉与动效");
     Glass g = panel("外观");
-    pick(g, "主题", "theme", new String[] {"自然原境", "极冰透明", "暗夜黑晶", "极光幻彩", "跟随系统"}, 0, this::theme);
+    pick(
+        g,
+        "主题",
+        "theme",
+        new String[] {"自然原境", "极冰透明", "暗夜黑晶", "极光幻彩", "跟随系统"},
+        0,
+        () -> {
+          Store.pool.execute(() -> Widgets.all(getApplicationContext()));
+          theme();
+        });
     if (p.getInt("theme", 0) == 4)
       text(g, scene.theme == 2 ? "当前随系统使用暗色外观" : "当前随系统使用浅色外观", 14, ACCENT);
     else pick(g, "玻璃明暗", "light", new String[] {"当地昼夜", "跟随系统", "深色", "浅色"}, 0, this::theme);
@@ -1465,7 +1475,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     logo.setImageResource(R.drawable.crystal);
     body.addView(logo, M, px(88));
     text(body, "乐游天气", 28, WHITE).setGravity(Gravity.CENTER);
-    text(body, "Leyo Weather   ·   v1.0.3", 15, WHITE).setGravity(Gravity.CENTER);
+    text(body, "Leyo Weather   ·   v1.0.4", 15, WHITE).setGravity(Gravity.CENTER);
     gap(body, 24);
     Glass g = panel("开发者");
     text(g, "By:Dons", 22, WHITE);
@@ -1524,14 +1534,21 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
         WHITE);
   }
 
+  int widgetScroll;
+
   void widgets() {
+    boolean returning = page.equals("widgetDetail");
     base("sub", "小组件中心");
     Glass g = panel("长按桌面添加，点击下方名称预览");
-    for (int k = 0; k < 7; k++) {
+    for (int k = 0; k < Widgets.types.length; k++) {
       int j = k;
-      link(g, Widgets.names[k] + "  ·  预览", () -> custom(j, -j - 1));
+      link(g, Widgets.names[k] + "  ·  预览", () -> custom(j, j < 4 ? -j - 1 : -j - 2));
       for (int id : Widgets.ids(this, k))
         link(g, "编辑 " + Widgets.names[k] + " #" + id, () -> custom(j, id));
+    }
+    if (returning) {
+      ScrollView target = scroll;
+      target.post(() -> target.scrollTo(0, widgetScroll));
     }
   }
 
@@ -1551,9 +1568,10 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
   }
 
   void custom(int k, int id) {
-    base("sub", Widgets.names[k]);
+    if (!page.equals("widgetDetail")) widgetScroll = scroll.getScrollY();
+    base("widgetDetail", Widgets.names[k]);
     String key = "w" + id;
-    int w = k < 3 ? 270 : 134, h = k == 0 || k == 3 || k == 5 ? 70 : 132;
+    int w = k < 3 ? 270 : 134, h = k == 0 || k == 3 || k == 4 ? 70 : 132;
     FrameLayout box = new FrameLayout(this);
     body.addView(
         box,
@@ -1572,7 +1590,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     gap(body, 12);
     Glass g = panel(id < 0 ? "仅预览，添加后可按编号独立编辑" : "独立设置 · 自动保存");
     boolean auto = Widgets.follow(p, key);
-    toggle(g, "跟随系统明暗主题", key + "auto", auto, () -> custom(k, id));
+    toggle(g, "跟随应用主题", key + "apptheme", auto, () -> custom(k, id));
     if (!auto) {
       pick(
           g,
@@ -1585,49 +1603,10 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     }
     slider(g, "不透明度", key + "alpha", 65, 100, update);
     slider(g, "边框", key + "edge", 1, 6, update);
-    slider(g, "圆角", key + "radius", k == 4 ? 100 : 28, 100, update);
+    slider(g, "圆角", key + "radius", 28, 100, update);
     slider(g, "高光", key + "shine", 35, 100, update);
     slider(g, "字体", key + "font", 10, 18, update);
-    toggle(g, "紧凑布局", key + "compact", update);
-    JSONArray arr = db.cities();
-    String[] options = new String[arr.length() + 1];
-    options[0] = "当前城市";
-    for (int i = 1; i < options.length; i++)
-      options[i] = arr.optJSONObject(i - 1).optString("title");
-    link(
-        g,
-        "选择城市",
-        () ->
-            new GlassPrompt()
-                .setTitle("选择城市")
-                .setItems(
-                    options,
-                    (d, i) -> {
-                      p.edit()
-                          .putString(
-                              key + "city", i == 0 ? "" : arr.optJSONObject(i - 1).optString("id"))
-                          .apply();
-                      update.run();
-                      String target = Widgets.city(db, id);
-                      if (!target.isEmpty() && db.cached(target) == null)
-                        Store.pool.execute(
-                            () -> {
-                              try {
-                                db.refresh(target, false);
-                                if (id >= 0) Widgets.update(getApplicationContext(), k, id);
-                                runOnUiThread(
-                                    () -> {
-                                      if (box.isAttachedToWindow()) update.run();
-                                    });
-                              } catch (Exception error) {
-                                runOnUiThread(
-                                    () -> {
-                                      if (box.isAttachedToWindow()) toast("该城市天气更新失败，请检查网络");
-                                    });
-                              }
-                            });
-                    })
-                .show());
+    if (k == 1 || k == 2) toggle(g, "紧凑布局", key + "compact", update);
     link(
         g,
         "选择本地图片制作磨砂背景",

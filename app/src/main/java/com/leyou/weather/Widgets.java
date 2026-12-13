@@ -10,8 +10,6 @@ import android.graphics.*;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
-import java.time.*;
-import java.time.format.*;
 import java.util.*;
 import org.json.*;
 
@@ -24,16 +22,12 @@ public class Widgets extends AppWidgetProvider {
 
   public static class W3 extends Widgets {}
 
-  public static class W4 extends Widgets {}
-
   public static class W5 extends Widgets {}
 
   public static class W6 extends Widgets {}
 
-  static final Class<?>[] types = {
-    W0.class, W1.class, W2.class, W3.class, W4.class, W5.class, W6.class
-  };
-  static String[] names = {"天气时钟", "综合天气", "多日天气", "极简天气", "水晶指针天气", "数字时钟天气", "空气质量"};
+  static final Class<?>[] types = {W0.class, W1.class, W2.class, W3.class, W5.class, W6.class};
+  static String[] names = {"天气概览", "综合天气", "多日天气", "极简天气", "大字天气", "空气质量"};
   static int[] colors = {0xff12365c, 0xff0a1220, 0xff485280, 0xff236464, 0xfff2f8ff};
   static int[] inks = {Color.WHITE, 0xffc8eeff, 0xffffdfaa, 0xff101c2a};
 
@@ -53,8 +47,8 @@ public class Widgets extends AppWidgetProvider {
     onUpdate(c, m, new int[] {id});
   }
 
-  static void all(Context c) {
-    for (int k = 0; k < 7; k++) for (int id : ids(c, k)) update(c, k, id);
+  static synchronized void all(Context c) {
+    for (int k = 0; k < types.length; k++) for (int id : ids(c, k)) update(c, k, id);
   }
 
   static String lunar() {
@@ -75,13 +69,8 @@ public class Widgets extends AppWidgetProvider {
     c.drawText(t, x, y - (p.ascent() + p.descent()) / 2, p);
   }
 
-  static String city(Store s, int id) {
-    String chosen = s.p.getString("w" + id + "city", "");
-    return s.city(chosen).length() > 0 ? chosen : s.active();
-  }
-
   static boolean follow(SharedPreferences p, String key) {
-    return p.getBoolean(key + "auto", !p.contains(key + "ink") && !p.contains(key + "color"));
+    return p.getBoolean(key + "apptheme", true);
   }
 
   static Bitmap render(Context ctx, int k, int id, int width, int height, boolean night) {
@@ -93,25 +82,28 @@ public class Widgets extends AppWidgetProvider {
     Canvas c = new Canvas(b);
     c.scale(2, 2);
     Paint a = new Paint(3);
-    float radius = p.getInt(key + "radius", k == 4 ? 100 : 28),
-        opacity = p.getInt(key + "alpha", 65) / 100f;
+    float radius = p.getInt(key + "radius", 28), opacity = p.getInt(key + "alpha", 65) / 100f;
     int bg = colors[p.getInt(key + "color", 0)], ink = inks[p.getInt(key + "ink", 0)];
-    if (follow(p, key)) {
-      bg = night ? colors[1] : k == 4 ? 0xff39678c : colors[4];
-      ink = night || k == 4 ? Color.WHITE : inks[3];
-    }
     int shine = p.getInt(key + "shine", 35);
-    a.setShader(
-        new LinearGradient(
-            0,
-            0,
-            w,
-            h,
-            new int[] {
-              Scene.blend(bg, Color.WHITE, shine / 100f), bg, Scene.blend(bg, Color.WHITE, .08f)
-            },
-            null,
-            Shader.TileMode.CLAMP));
+    int[] stops;
+    if (follow(p, key)) {
+      int theme = activeTheme(p.getInt("theme", 0), night);
+      Scene.Palette palette = Scene.PALETTES[theme];
+      int base = palette.glass();
+      stops =
+          new int[] {
+            Scene.blend(palette.zenith(), palette.haze(), shine / 225f),
+            Scene.blend(base, palette.haze(), theme == 2 ? .18f : .34f),
+            Scene.blend(base, palette.lake(), .58f)
+          };
+      ink = Color.WHITE;
+    } else {
+      stops =
+          new int[] {
+            Scene.blend(bg, Color.WHITE, shine / 100f), bg, Scene.blend(bg, Color.WHITE, .08f)
+          };
+    }
+    a.setShader(new LinearGradient(0, 0, w, h, stops, null, Shader.TileMode.CLAMP));
     Frost.draw(ctx, id, c, w, h, radius, opacity);
     a.setAlpha((int) (opacity * (Frost.file(ctx, id).exists() ? 102 : 255)));
     c.drawRoundRect(1, 1, w - 1, h - 1, radius, radius, a);
@@ -125,43 +117,31 @@ public class Widgets extends AppWidgetProvider {
     }
     a.setColor(ink);
     a.setStyle(Paint.Style.FILL);
-    String cid = city(s, id);
+    String cid = s.active();
     Forecast f = s.cached(cid);
     JSONObject o = s.city(cid);
     float font = (p.getInt(key + "font", 10) + 10) / 20f;
     boolean compact = p.getBoolean(key + "compact", false);
-    String date = LocalDate.now().format(DateTimeFormatter.ofPattern("M月d日 E", Locale.CHINA));
-    if (k == 4) return b;
-    if (k == 0 || k == 5 && h >= 68)
-      label(
-          c,
-          a,
-          k == 5 && p.getBoolean("lunar", false) ? date + " " + lunar() : date,
-          k == 0 ? w * .75f : w / 2,
-          h * (k == 5 ? .54f : .78f),
-          min(12 * font, h * .16f),
-          k == 0 ? w * .43f : w * .94f);
-    if (k == 5) return b;
     if (f == null) {
-      label(
-          c,
-          a,
-          cid.isEmpty() ? "点击选择城市" : "点击更新天气",
-          k == 0 ? w * .27f : w / 2,
-          h / 2,
-          14,
-          k == 0 ? w * .46f : w * .9f);
+      label(c, a, cid.isEmpty() ? "点击选择城市" : "点击更新天气", w / 2, h / 2, min(14, h * .32f), w * .84f);
       return b;
     }
     boolean fahr = p.getBoolean("F", false);
-    String title = o.optString("title"), t = temp(f.n("temperature_2m"), fahr);
-    String stamp = (f.stale() ? "过期 " : "") + f.time.toString().substring(11, 16);
-    if (cid.equals("gps"))
-      stamp +=
-          " · 定位 "
-              + new java.text.SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
-                  .format(new Date(o.optLong("stamp")));
-    if (k == 6) {
+    String condition = sky(f.code) + (f.stale() ? " · 过期" : "");
+    String t = temp(f.n("temperature_2m"), fahr);
+    String range =
+        temp(f.day("temperature_2m_min", 0), fahr)
+            + " / "
+            + temp(f.day("temperature_2m_max", 0), fahr);
+    String feels = "体感 " + temp(f.n("apparent_temperature"), fahr);
+    boolean day = f.n("is_day") == 1;
+    if (k == 4) {
+      label(c, a, t, w * .29f, h * .5f, min(h * .52f, 34) * font, w * .43f);
+      label(c, a, condition, w * .73f, h * .33f, min(h * .28f, 15) * font, w * .42f);
+      label(c, a, feels, w * .73f, h * .68f, min(h * .25f, 14) * font, w * .42f);
+      return b;
+    }
+    if (k == 5) {
       Air air = new Air(f, o);
       float r = min(w, h) * .31f;
       a.setStyle(Paint.Style.STROKE);
@@ -191,34 +171,22 @@ public class Widgets extends AppWidgetProvider {
           w * .5f);
       label(c, a, air.grade, w / 2, h * .58f, 11, w * .5f);
       label(c, a, air.label, w / 2, h * .74f, 10, w * .8f);
-      label(c, a, title + " " + stamp, w / 2, h * .9f, 10, w * .9f);
+      if (f.stale()) label(c, a, "数据已过期", w / 2, h * .9f, 10, w * .9f);
       return b;
     }
     if (k == 0 || k == 3) {
-      float span = k == 0 ? w * .49f : w;
-      Plot.icon(
-          c, a, span * .19f, h * .46f, min(span * .14f, h * .28f), f.code, f.n("is_day") == 1);
+      float span = k == 0 ? w * .58f : w;
+      Plot.icon(c, a, span * .21f, h * .5f, min(span * .138f, h * .27f), f.code, day);
       a.setColor(ink);
-      label(c, a, t, span * .63f, h * .31f, min(h * .4f, 27) * font, span * .52f);
-      label(
-          c,
-          a,
-          Places.homeTitle(title) + " " + sky(f.code),
-          span * .63f,
-          h * .64f,
-          min(h * .24f, 13) * font,
-          span * .68f);
-      if (!compact) label(c, a, stamp, span * .5f, h * .87f, min(h * .16f, 10), span * .88f);
+      label(c, a, t, span * .65f, h * .325f, min(h * .43f, 30) * font, span * .54f);
+      label(c, a, condition, span * .65f, h * .725f, min(h * .23f, 14) * font, span * .62f);
+      if (k == 0) {
+        label(c, a, feels, w * .77f, h * .325f, min(h * .27f, 16) * font, w * .39f);
+        label(c, a, range, w * .77f, h * .725f, min(h * .23f, 14) * font, w * .39f);
+      }
       return b;
     }
-    label(
-        c,
-        a,
-        title + "   " + t + "  " + sky(f.code) + "     " + stamp,
-        w / 2,
-        h * .14f,
-        16 * font,
-        w * .91f);
+    label(c, a, t + "  " + condition, w / 2, h * .14f, 16 * font, w * .91f);
     if (k == 1)
       label(
           c,
@@ -239,7 +207,7 @@ public class Widgets extends AppWidgetProvider {
       int i = f.start + j;
       float x = w * (j + .5f) / count;
       if (k == 1) {
-        label(c, a, Forecast.at(f.h, "time", i).substring(11), x, h * .52f, 11, w / count);
+        label(c, a, num(f.hour("precipitation_probability", i)) + "%", x, h * .52f, 11, w / count);
         Plot.icon(
             c,
             a,
@@ -271,49 +239,14 @@ public class Widgets extends AppWidgetProvider {
     String key = "w" + id;
     boolean night = (c.getResources().getConfiguration().uiMode & 48) == 32;
     boolean auto = follow(p, key);
-    int dayInk = k == 4 ? Color.WHITE : inks[3];
-    if (auto && Build.VERSION.SDK_INT >= 31) {
+    if (auto && p.getInt("theme", 0) == 4 && Build.VERSION.SDK_INT >= 31) {
       v.setIcon(
           R.id.art,
           "setImageIcon",
           android.graphics.drawable.Icon.createWithBitmap(render(c, k, id, w, h, false)),
           android.graphics.drawable.Icon.createWithBitmap(render(c, k, id, w, h, true)));
-      for (int view : new int[] {R.id.clock, R.id.conditions})
-        v.setColorInt(view, "setTextColor", dayInk, Color.WHITE);
     } else {
       v.setImageViewBitmap(R.id.art, render(c, k, id, w, h, night));
-      for (int view : new int[] {R.id.clock, R.id.conditions})
-        v.setTextColor(
-            view, auto ? (night ? Color.WHITE : dayInk) : inks[p.getInt(key + "ink", 0)]);
-    }
-    v.setViewVisibility(R.id.dial, k == 4 ? 0 : 8);
-    v.setViewVisibility(R.id.clock, k == 0 || k == 5 ? 0 : 8);
-    v.setViewVisibility(R.id.conditions, k == 4 || k == 5 ? 0 : 8);
-    v.setTextViewTextSize(
-        R.id.clock, 1, min(h * (k == 5 && h >= 68 ? .31f : .39f), w * (k == 0 ? .096f : .19f)));
-    float d = c.getResources().getDisplayMetrics().density;
-    v.setViewPadding(
-        R.id.clock,
-        k == 0 ? (int) (w * .5f * d) : 0,
-        0,
-        0,
-        (int) (h * (k == 0 ? .23f : h >= 68 ? .50f : .35f) * d));
-    if (k == 4 || k == 5) {
-      String cid = city(s, id);
-      Forecast f = s.cached(cid);
-      String info =
-          f == null
-              ? (cid.isEmpty() ? "点击选择城市" : "点击更新天气")
-              : (f.stale() ? "过期 " : "")
-                  + Places.homeTitle(s.city(cid).optString("title"))
-                  + " "
-                  + sky(f.code)
-                  + " "
-                  + temp(f.n("temperature_2m"), p.getBoolean("F", false));
-      v.setTextViewText(R.id.conditions, info);
-      v.setTextViewTextSize(
-          R.id.conditions, 1, min(14, min(h * .23f, w * .90f / max(7, info.length() - 1))));
-      v.setViewPadding(R.id.conditions, 0, 0, 0, (int) (h * (k == 4 ? .105f : .07f) * d));
     }
     v.setOnClickPendingIntent(
         R.id.root,

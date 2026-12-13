@@ -189,9 +189,7 @@ class Scene extends View {
     amount = f == null ? 0 : (float) f.n("precipitation");
     LocalDateTime now = f == null ? LocalDateTime.now() : LocalDateTime.now(f.zone);
     int selection = prefs.getInt("theme", 0);
-    int mode = selection == 4 ? 1 : prefs.getInt("light", 0);
-    boolean dark = mode == 1 ? (getResources().getConfiguration().uiMode & 48) == 32 : mode == 2;
-    theme = selection == 4 ? (dark ? 2 : 1) : selection;
+    theme = activeTheme(selection, (getResources().getConfiguration().uiMode & 48) == 32);
     palette = PALETTES[theme];
     float cover = clear ? 0 : storm ? .65f : fog ? .53f : .39f;
     dayTop = blend(palette.zenith(), storm ? 0xff1a2029 : 0xff52606c, cover);
