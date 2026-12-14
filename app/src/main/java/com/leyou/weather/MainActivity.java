@@ -519,20 +519,43 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
       LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(px(48), px(48));
       params.setMarginStart(-px(8));
       bar.addView(backButton, params);
-    } else action(bar, "☰", this::cities).setContentDescription("城市管理");
-    headline = text(bar, title, 17, WHITE);
+    } else {
+      TextView menuBtn = action(bar, "☰", this::cities);
+      menuBtn.setContentDescription("城市管理");
+      menuBtn.setTextSize(20);
+      menuBtn.setIncludeFontPadding(false);
+      menuBtn.setGravity(Gravity.CENTER);
+      menuBtn.setMinimumHeight(px(48));
+    }
+    headline = text(bar, title, 18, WHITE);
+    headline.setIncludeFontPadding(false);
+    headline.setGravity(Gravity.CENTER_VERTICAL);
+    headline.setMinHeight(px(48));
     headline.setShadowLayer(3 * dp, 0, dp, 0x36083058);
     weight(headline);
     headline.setSingleLine();
     headline.setEllipsize(android.text.TextUtils.TruncateAt.END);
     if (main) {
       headline.setOnClickListener(v -> cities());
-      barSummary = text(bar, f == null ? "" : temp(f.n("temperature_2m")) + " " + sky(f.code), 15, ACCENT);
+      barSummary = text(bar, f == null ? "" : temp(f.n("temperature_2m")) + " " + sky(f.code), 18, WHITE);
+      barSummary.setIncludeFontPadding(false);
+      barSummary.setGravity(Gravity.CENTER_VERTICAL);
+      barSummary.setMinHeight(px(48));
+      barSummary.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+      barSummary.setShadowLayer(3 * dp, 0, dp, 0x36083058);
       barSummary.setAlpha(0f);
-      barSummary.setPadding(px(6), 0, px(6), 0);
+      barSummary.setPadding(px(6), 0, px(8), 0);
       barSummary.setOnClickListener(v -> scroll.smoothScrollTo(0, 0));
-      action(bar, "↻", () -> refresh(true)).setTextSize(25);
-      action(bar, "设置", this::settings);
+      TextView refBtn = action(bar, "↻", () -> refresh(true));
+      refBtn.setTextSize(21);
+      refBtn.setIncludeFontPadding(false);
+      refBtn.setGravity(Gravity.CENTER);
+      refBtn.setMinimumHeight(px(48));
+      TextView setBtn = action(bar, "设置", this::settings);
+      setBtn.setTextSize(17);
+      setBtn.setIncludeFontPadding(false);
+      setBtn.setGravity(Gravity.CENTER);
+      setBtn.setMinimumHeight(px(48));
       pullHint = new TextView(this);
       pullHint.setText("下拉刷新");
       pullHint.setTextSize(13);
@@ -1106,11 +1129,21 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
         g.addView(itemWrap, M, W);
 
         LinearLayout l = row(itemWrap);
-        l.setMinimumHeight(px(46));
-        String day =
-            LocalDate.parse(at(f.d, "time", i))
-                .format(DateTimeFormatter.ofPattern("E", Locale.CHINA));
-        text(l, i == 0 ? "今天" : day, 15, WHITE).setMinWidth(px(38));
+        l.setMinimumHeight(px(50));
+        LocalDate date = LocalDate.parse(at(f.d, "time", i));
+        String day = date.format(DateTimeFormatter.ofPattern("E", Locale.CHINA));
+        String md = date.getMonthValue() + "/" + date.getDayOfMonth();
+        LinearLayout dayCol = new LinearLayout(this);
+        dayCol.setOrientation(LinearLayout.VERTICAL);
+        dayCol.setGravity(Gravity.CENTER_VERTICAL);
+        dayCol.setMinimumWidth(px(44));
+        TextView dayLabel = text(dayCol, i == 0 ? "今天" : day, 14, WHITE);
+        dayLabel.setIncludeFontPadding(false);
+        TextView mdLabel = text(dayCol, md, 11, SOFT);
+        mdLabel.setIncludeFontPadding(false);
+        mdLabel.setAlpha(.85f);
+        mdLabel.setPadding(0, px(2), 0, 0);
+        l.addView(dayCol, px(44), W);
         l.addView(new Plot(this, 100 + i), px(37), px(34));
         text(l, num(f.day("precipitation_probability_max", i)) + "%", 12, ACCENT)
             .setMinWidth(px(43));
@@ -2162,7 +2195,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     logo.setImageResource(R.drawable.crystal);
     body.addView(logo, M, px(88));
     text(body, "乐游天气", 28, WHITE).setGravity(Gravity.CENTER);
-    text(body, "Leyo Weather   ·   v2.1.4", 15, WHITE).setGravity(Gravity.CENTER);
+    text(body, "Leyo Weather   ·   v2.1.5", 15, WHITE).setGravity(Gravity.CENTER);
     gap(body, 24);
     Glass g = panel("开发者");
     text(g, "By:Dons", 22, WHITE);
