@@ -390,6 +390,138 @@ final class Controls {
     }
   }
 
+  /**
+   * Bottom city pager indicator: teardrop GPS location pin for auto-located city, circular dots for
+   * saved cities. Active city is solid white; inactive cities are soft translucent white.
+   */
+  static final class CityDots extends View {
+    final float dp;
+    final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+    final Path pin = new Path();
+    final Path hole = new Path();
+    final boolean[] isGps;
+    final int activeIndex;
+    final IntConsumer onSelect;
+    final float step, padH;
+
+    CityDots(Context c, boolean[] isGps, int activeIndex, IntConsumer onSelect) {
+      super(c);
+      dp = getResources().getDisplayMetrics().density;
+      this.isGps = isGps;
+      this.activeIndex = activeIndex;
+      this.onSelect = onSelect;
+      step = 18 * dp;
+      padH = 14 * dp;
+      setClickable(true);
+      setOnTouchListener(
+          (v, e) -> {
+            if (!isEnabled()) return false;
+            if (e.getActionMasked() == MotionEvent.ACTION_UP && isGps.length > 0) {
+              float startX = padH + step * .5f;
+              int idx = Math.round((e.getX() - startX) / step);
+              idx = max(0, min(isGps.length - 1, idx));
+              if (idx != activeIndex && this.onSelect != null) this.onSelect.accept(idx);
+              return true;
+            }
+            return e.getActionMasked() == MotionEvent.ACTION_DOWN;
+          });
+    }
+
+    @Override
+    protected void onMeasure(int w, int h) {
+      int width = Math.round(padH * 2 + max(1, isGps.length) * step);
+      int height = Math.round(32 * dp);
+      setMeasuredDimension(width, height);
+    }
+
+    @Override
+    protected void onDraw(Canvas c) {
+      if (isGps.length == 0) return;
+      float cy = getHeight() * .5f;
+      float startX = padH + step * .5f;
+      p.setStyle(Paint.Style.FILL);
+      for (int i = 0; i < isGps.length; i++) {
+        float cx = startX + i * step;
+        boolean active = i == activeIndex;
+        int color = active ? Color.WHITE : 0x78ffffff;
+        if (isGps[i]) {
+          float r = 4.6f * dp;
+          float topY = cy - 1.5f * dp;
+          float tipY = cy + 6.0f * dp;
+          pin.rewind();
+          pin.addCircle(cx, topY, r, Path.Direction.CW);
+          pin.moveTo(cx - r * .88f, topY + r * .46f);
+          pin.lineTo(cx, tipY);
+          pin.lineTo(cx + r * .88f, topY + r * .46f);
+          pin.close();
+          hole.rewind();
+          hole.addCircle(cx, topY, r * .39f, Path.Direction.CW);
+          pin.op(hole, Path.Op.DIFFERENCE);
+
+          // Soft shadow for legibility over bright skies/snow
+          p.setColor(0x38001528);
+          c.save();
+          c.translate(0, dp * .8f);
+          c.drawPath(pin, p);
+          c.restore();
+
+          p.setColor(color);
+          c.drawPath(pin, p);
+        } else {
+          float r = (active ? 3.8f : 3.4f) * dp;
+          p.setColor(0x38001528);
+          c.drawCircle(cx, cy + dp * .8f, r, p);
+          p.setColor(color);
+          c.drawCircle(cx, cy, r, p);
+        }
+      }
+    }
+  }
+
+  /** Crisp vector filled rounded-triangle warning icon with exclamation mark cutout. */
+  static final class WarnIcon extends View {
+    final float dp;
+    final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+    final Path tri = new Path();
+    final Path cut = new Path();
+
+    WarnIcon(Context c) {
+      super(c);
+      dp = getResources().getDisplayMetrics().density;
+    }
+
+    @Override
+    protected void onMeasure(int w, int h) {
+      int sz = Math.round(18 * dp);
+      setMeasuredDimension(sz, sz);
+    }
+
+    @Override
+    protected void onDraw(Canvas c) {
+      float w = getWidth(), h = getHeight();
+      tri.rewind();
+      tri.moveTo(w * .5f, h * .10f);
+      tri.lineTo(w * .93f, h * .87f);
+      tri.lineTo(w * .07f, h * .87f);
+      tri.close();
+      p.setStyle(Paint.Style.FILL);
+      p.setPathEffect(new CornerPathEffect(2.4f * dp));
+      p.setColor(WHITE);
+      c.saveLayer(0, 0, w, h, null);
+      c.drawPath(tri, p);
+      p.setPathEffect(null);
+      p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
+      p.setStrokeCap(Paint.Cap.ROUND);
+      p.setStyle(Paint.Style.STROKE);
+      p.setStrokeWidth(1.9f * dp);
+      c.drawLine(w * .5f, h * .38f, w * .5f, h * .59f, p);
+      p.setStyle(Paint.Style.FILL);
+      c.drawCircle(w * .5f, h * .73f, 1.15f * dp, p);
+      p.setXfermode(null);
+      c.restore();
+    }
+  }
+
   private static int blendArgb(int a, int b, float t) {
     return Color.argb(
         (int) (Color.alpha(a) * (1 - t) + Color.alpha(b) * t),

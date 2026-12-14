@@ -195,6 +195,7 @@ public class Widgets extends AppWidgetProvider {
     float density = ctx.getResources().getDisplayMetrics().density;
     float hdScale = max(2.5f, min(4.0f, density));
     boolean hasIcons = k == 0 || k == 1 || k == 3;
+    boolean hasMarks = k == 2 || k == 4;
 
     Bitmap b =
         Bitmap.createBitmap(
@@ -204,7 +205,10 @@ public class Widgets extends AppWidgetProvider {
     Canvas c = new Canvas(b);
     c.scale(b.getWidth() / w, b.getHeight() / h);
     Canvas chart =
-        dynamic == null ? c : layer(dynamic, R.id.widget_marks, (int) w, (int) h, hdScale);
+        dynamic == null
+            ? c
+            : hasMarks ? layer(dynamic, R.id.widget_marks, (int) w, (int) h, hdScale) : null;
+    if (dynamic != null && !hasMarks) dynamic.put(R.id.widget_marks, null);
     Canvas icons =
         dynamic == null
             ? c
@@ -216,11 +220,8 @@ public class Widgets extends AppWidgetProvider {
                 | Paint.FILTER_BITMAP_FLAG
                 | Paint.SUBPIXEL_TEXT_FLAG
                 | Paint.LINEAR_TEXT_FLAG);
-    int edge = style(p, k, id, "edge", 1);
-    float stroke = edge > 0 ? edge * .65f : 0f;
-    float inset = max(1f, stroke * .5f + .5f);
-    float radius =
-        max(0f, min(style(p, k, id, "radius", 28), min(w, h) * .5f - inset));
+    float inset = 0f;
+    float radius = max(0f, min(style(p, k, id, "radius", 28), min(w, h) * .5f));
     float opacity = style(p, k, id, "alpha", 65) / 100f;
     int bg = colors[colorChoice(p, k, id, "color")], ink = inks[colorChoice(p, k, id, "ink")];
     int shine = style(p, k, id, "shine", 35);
@@ -259,12 +260,6 @@ public class Widgets extends AppWidgetProvider {
       a.setAlpha((int) (opacity * 255));
       c.drawRoundRect(inset, inset, w - inset, h - inset, radius, radius, a);
       a.setShader(null);
-    }
-    if (edge > 0 && opacity > 0) {
-      a.setStyle(Paint.Style.STROKE);
-      a.setStrokeWidth(stroke);
-      a.setColor(0x88ffffff);
-      chart.drawRoundRect(inset, inset, w - inset, h - inset, radius, radius, a);
     }
     a.setColor(ink);
     a.setStyle(Paint.Style.FILL);

@@ -16,6 +16,7 @@ class Glass extends LinearLayout {
   private Shader sheen, edge, bevel;
   private final Matrix lensMatrix = new Matrix();
   private final BitmapShader[] rings = new BitmapShader[6];
+  private final Path clipPath = new Path();
   boolean modal;
 
   Glass(Scene s) {
@@ -34,14 +35,17 @@ class Glass extends LinearLayout {
   @Override
   protected void onSizeChanged(int w, int h, int oldW, int oldH) {
     if (w < 1 || h < 1) return;
+    float r = Math.min(px(28), Math.min(w, h) * .5f);
+    clipPath.rewind();
+    clipPath.addRoundRect(0, 0, w, h, r, r, Path.Direction.CW);
     bevel =
         new LinearGradient(
             0,
             0,
-            w * .34f,
-            Math.min(h, w) * .83f,
-            new int[] {0x96ffffff, 0x24c7efff, 0x19184d80, 0x5006274b, 0x6dd0faff},
-            new float[] {0, .22f, .51f, .86f, 1},
+            w * .42f,
+            Math.min(h, w) * .85f,
+            new int[] {0x55ffffff, 0x16c7efff, 0x00184d80, 0x2406274b, 0x42d0faff},
+            new float[] {0, .24f, .52f, .84f, 1},
             Shader.TileMode.CLAMP);
     sheen =
         new LinearGradient(
@@ -49,7 +53,7 @@ class Glass extends LinearLayout {
             0,
             w,
             h,
-            new int[] {0x42ffffff, 0x0bdaffff, 0x00ffffff, 0x1c94dfff},
+            new int[] {0x38ffffff, 0x09daffff, 0x00ffffff, 0x1694dfff},
             null,
             Shader.TileMode.CLAMP);
     edge =
@@ -58,7 +62,7 @@ class Glass extends LinearLayout {
             0,
             w,
             h,
-            new int[] {0xc6ffffff, 0x33dffaff, 0x1556baff, 0x77eeffff},
+            new int[] {0x9effffff, 0x2cdffaff, 0x1456baff, 0x58eeffff},
             null,
             Shader.TileMode.CLAMP);
   }
@@ -89,23 +93,27 @@ class Glass extends LinearLayout {
       p.setAlpha(modal ? 226 : 175);
       c.drawRoundRect(0, 0, w, h, r, r, p);
       // A convex rim samples progressively farther inside the scene near the edge.
-      // Each ring owns its matrix so recorded display lists never share a mutable shader.
+      // Clip to the exact card outline and use smooth quadratic alpha falloff so corners stay seamless.
       if (strength > 0) {
+        c.save();
+        c.clipPath(clipPath);
         p.setStyle(Paint.Style.STROKE);
-        float band = Math.min(Math.min(w, h) / 20, dp * (1.1f + strength));
-        p.setStrokeWidth(band + .8f);
+        float band = Math.min(Math.min(w, h) / 28f, dp * (.85f + strength * .65f));
+        p.setStrokeWidth(band + dp * .6f);
         for (int i = rings.length - 1; i >= 0; i--) {
           float t = 1 - i / (float) rings.length;
           float inset = band * (i + .5f);
-          float bend = Math.min(Math.min(w, h) * .18f, dp * 32 * strength * t * t);
+          float bend = Math.min(Math.min(w, h) * .14f, dp * 24 * strength * t * t);
           lensMatrix.set(transform);
           lensMatrix.postScale(1 + 2 * bend / w, 1 + 2 * bend / h, w / 2, h / 2);
           rings[i].setLocalMatrix(lensMatrix);
           p.setShader(rings[i]);
-          p.setAlpha((int) (245 * t * strength));
-          c.drawRoundRect(inset, inset, w - inset, h - inset, r - inset, r - inset, p);
+          p.setAlpha((int) (135 * t * t * strength));
+          float cr = Math.max(0f, r - inset);
+          c.drawRoundRect(inset, inset, w - inset, h - inset, cr, cr, p);
         }
         p.setStyle(Paint.Style.FILL);
+        c.restore();
       }
       p.setShader(null);
     }
@@ -121,21 +129,31 @@ class Glass extends LinearLayout {
     p.setAlpha(255);
     p.setShader(sheen);
     c.drawRoundRect(0, 0, w, h, r, r, p);
+    c.save();
+    c.clipPath(clipPath);
     p.setStyle(Paint.Style.STROKE);
     if (strength > 0) {
+      // Soft, feathered inner rim highlight without stepped corner ridges
       p.setShader(bevel);
-      for (int i = 3; i >= 1; i--) {
-        float d = dp * (1.3f + i * 1.6f);
-        p.setStrokeWidth(2 * d);
-        p.setAlpha((int) (strength * 116 / i));
-        c.drawRoundRect(d, d, w - d, h - d, r - d, r - d, p);
+      float[] widths = {dp * 3.4f, dp * 2.0f, dp * 1.1f};
+      int[] alphas = {28, 44, 66};
+      for (int i = 0; i < widths.length; i++) {
+        float inset = widths[i] * .5f;
+        p.setStrokeWidth(widths[i]);
+        p.setAlpha((int) (strength * alphas[i]));
+        float cr = Math.max(0f, r - inset);
+        c.drawRoundRect(inset, inset, w - inset, h - inset, cr, cr, p);
       }
       p.setAlpha(255);
     }
-    p.setStrokeWidth(dp * (1 + strength * .85f));
+    float rim = dp * (.95f + strength * .35f);
+    float rimInset = rim * .5f;
+    float rimR = Math.max(0f, r - rimInset);
+    p.setStrokeWidth(rim);
     p.setShader(edge);
-    c.drawRoundRect(dp, dp, w - dp, h - dp, r, r, p);
+    c.drawRoundRect(rimInset, rimInset, w - rimInset, h - rimInset, rimR, rimR, p);
     p.setStyle(Paint.Style.FILL);
     p.setShader(null);
+    c.restore();
   }
 }

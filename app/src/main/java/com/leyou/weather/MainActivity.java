@@ -30,6 +30,8 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
   FrameLayout root;
   String page = "home", message = "";
   TextView status, headline, barSummary, pullHint;
+  Controls.CityDots cityDots;
+  boolean dotsShown = true;
   boolean advancedVisual;
   int top, bottom, token;
   boolean busy, foreground, locating;
@@ -211,6 +213,10 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     if (bar == null) return;
     bar.setPadding(px(12), top + px(4), px(12), px(5));
     body.setPadding(px(16), top + px(71), px(16), bottom + px(28));
+    if (cityDots != null && cityDots.getLayoutParams() instanceof FrameLayout.LayoutParams lp) {
+      lp.bottomMargin = bottom + px(14);
+      cityDots.setLayoutParams(lp);
+    }
   }
 
   protected void onResume() {
@@ -459,6 +465,8 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     heroView = null;
     barSummary = null;
     pullHint = null;
+    cityDots = null;
+    dotsShown = true;
     if (scene != null) scene.setRunning(false);
     root.removeAllViews();
     scene = new Scene(this, f);
@@ -539,6 +547,30 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
       FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(W, W, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
       plp.topMargin = top + px(58);
       root.addView(pullHint, plp);
+      JSONArray allCities = db.cities();
+      if (allCities.length() > 0) {
+        boolean[] gpsFlags = new boolean[allCities.length()];
+        int activeIdx = 0;
+        String activeId = db.active();
+        for (int ci = 0; ci < allCities.length(); ci++) {
+          String cid = allCities.optJSONObject(ci).optString("id");
+          gpsFlags[ci] = cid.equals("gps");
+          if (cid.equals(activeId)) activeIdx = ci;
+        }
+        cityDots =
+            new Controls.CityDots(
+                this,
+                gpsFlags,
+                activeIdx,
+                idx -> {
+                  JSONObject target = allCities.optJSONObject(idx);
+                  if (target != null) choose(target);
+                });
+        FrameLayout.LayoutParams dlp =
+            new FrameLayout.LayoutParams(W, W, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        dlp.bottomMargin = bottom + px(14);
+        root.addView(cityDots, dlp);
+      }
     }
     body.addOnLayoutChangeListener(
         (view, l, t, r, b, ol, ot, or, ob) -> {
@@ -563,6 +595,17 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
             float show = max(0f, min(1f, (u - .45f) / .55f));
             barSummary.setAlpha(show);
             barSummary.setTranslationY((1f - show) * px(6));
+          }
+          if (cityDots != null) {
+            if (y > px(20) && dotsShown) {
+              dotsShown = false;
+              cityDots.setEnabled(false);
+              cityDots.animate().alpha(0f).translationY(px(14)).setDuration(200).start();
+            } else if (y <= px(16) && !dotsShown) {
+              dotsShown = true;
+              cityDots.setEnabled(true);
+              cityDots.animate().alpha(1f).translationY(0f).setDuration(240).start();
+            }
           }
         });
   }
@@ -728,30 +771,112 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     if (p.getBoolean("lunar", true)) text(hero, lunar(), 14, WHITE);
     List<Alerts.Warning> warnings = Alerts.forCity(p, city, f.zone.getId());
     if (!warnings.isEmpty()) {
+      Glass alertCard = panel("");
+      LinearLayout hdr = row(alertCard);
+      hdr.setPadding(0, 0, 0, px(8));
+      Controls.WarnIcon warnIcon = new Controls.WarnIcon(this);
+      LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(px(18), px(18));
+      wlp.setMarginEnd(px(8));
+      hdr.addView(warnIcon, wlp);
+      text(hdr, "恶劣天气提醒", 14, SOFT);
       String scope = warnings.get(0).scope();
-      Glass alertCard = panel("气象灾害预警 · " + scope);
-      for (Alerts.Warning w : warnings) {
-        LinearLayout wr = row(alertCard);
-        wr.setPadding(0, px(4), 0, px(4));
-        TextView badge = new TextView(this);
-        badge.setText(w.level());
-        badge.setTextSize(12);
-        badge.setTextColor(WHITE);
-        badge.setGravity(Gravity.CENTER);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(w.color());
-        bg.setCornerRadius(px(8));
-        badge.setBackground(bg);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(px(24), px(24));
-        blp.setMarginEnd(px(10));
-        wr.addView(badge, blp);
-        LinearLayout wi = new LinearLayout(this);
-        wi.setOrientation(LinearLayout.VERTICAL);
-        wr.addView(wi, new LinearLayout.LayoutParams(0, W, 1));
-        text(wi, w.title(), 14, WHITE);
-        if (!w.time().isEmpty()) text(wi, "发布于 " + w.time() + " · 点击查看官方详情 ›", 11, SOFT);
-        wr.setOnClickListener(v -> openPage(w.url()));
+      if (!scope.isEmpty() && !scope.equals("中央气象台")) {
+        TextView sc = text(hdr, "  ·  " + scope, 12, SOFT);
+        sc.setAlpha(.78f);
       }
+
+      int[] idx = {0};
+      TextView bodyText = text(alertCard, "", 15, WHITE);
+      bodyText.setLineSpacing(px(4), 1f);
+      bodyText.setPadding(0, 0, 0, warnings.size() > 1 ? px(12) : px(2));
+
+      LinearLayout dotsRow = null;
+      View[] dotViews = new View[warnings.size()];
+      if (warnings.size() > 1) {
+        dotsRow = new LinearLayout(this);
+        dotsRow.setOrientation(LinearLayout.HORIZONTAL);
+        dotsRow.setGravity(Gravity.CENTER);
+        alertCard.addView(dotsRow, M, W);
+      }
+
+      Runnable[] renderAlert = new Runnable[1];
+      renderAlert[0] =
+          () -> {
+            Alerts.Warning w = warnings.get(idx[0]);
+            String msg =
+                w.title()
+                    + (w.time().isEmpty() ? "" : "，发布于 " + w.time())
+                    + "。来源：中央气象台";
+            bodyText.setText(msg);
+            for (int di = 0; di < dotViews.length; di++) {
+              if (dotViews[di] != null && dotViews[di].getBackground() instanceof GradientDrawable gd)
+                gd.setColor(di == idx[0] ? WHITE : 0x5cffffff);
+            }
+          };
+
+      java.util.function.IntConsumer switchTo =
+          next -> {
+            int n = warnings.size();
+            int target = ((next % n) + n) % n;
+            if (target == idx[0]) return;
+            int dir = next > idx[0] ? 1 : -1;
+            idx[0] = target;
+            if (transitions()) {
+              bodyText.setAlpha(0f);
+              bodyText.setTranslationX(dir * px(18));
+              renderAlert[0].run();
+              bodyText
+                  .animate()
+                  .alpha(1f)
+                  .translationX(0f)
+                  .setDuration(220)
+                  .setInterpolator(new android.view.animation.DecelerateInterpolator(2f))
+                  .start();
+            } else {
+              renderAlert[0].run();
+            }
+          };
+
+      if (dotsRow != null) {
+        for (int di = 0; di < warnings.size(); di++) {
+          int target = di;
+          View d = new View(this);
+          GradientDrawable gd = new GradientDrawable();
+          gd.setShape(GradientDrawable.OVAL);
+          gd.setColor(di == 0 ? WHITE : 0x5cffffff);
+          d.setBackground(gd);
+          LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(px(7), px(7));
+          dlp.setMarginStart(px(5));
+          dlp.setMarginEnd(px(5));
+          d.setOnClickListener(v -> switchTo.accept(target));
+          dotsRow.addView(d, dlp);
+          dotViews[di] = d;
+        }
+      }
+      renderAlert[0].run();
+
+      float[] ax = {0f};
+      alertCard.setOnTouchListener(
+          (v, e) -> {
+            int act = e.getActionMasked();
+            if (act == MotionEvent.ACTION_DOWN) {
+              ax[0] = e.getX();
+              return false;
+            }
+            if (act == MotionEvent.ACTION_MOVE && warnings.size() > 1) {
+              if (abs(e.getX() - ax[0]) > px(12) && v.getParent() != null)
+                v.getParent().requestDisallowInterceptTouchEvent(true);
+            }
+            if (act == MotionEvent.ACTION_UP && warnings.size() > 1) {
+              float dx = e.getX() - ax[0];
+              if (abs(dx) > px(36)) {
+                switchTo.accept(idx[0] + (dx < 0 ? 1 : -1));
+                return true;
+              }
+            }
+            return false;
+          });
+      alertCard.setOnClickListener(v -> openPage(warnings.get(idx[0]).url()));
     }
     for (String k : order()) if (!p.getBoolean("hide" + k, false)) module(Integer.parseInt(k));
     TextView credit =
@@ -2024,7 +2149,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     logo.setImageResource(R.drawable.crystal);
     body.addView(logo, M, px(88));
     text(body, "乐游天气", 28, WHITE).setGravity(Gravity.CENTER);
-    text(body, "Leyo Weather   ·   v2.1.1", 15, WHITE).setGravity(Gravity.CENTER);
+    text(body, "Leyo Weather   ·   v2.1.2", 15, WHITE).setGravity(Gravity.CENTER);
     gap(body, 24);
     Glass g = panel("开发者");
     text(g, "By:Dons", 22, WHITE);
@@ -2176,7 +2301,6 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
 
     slider(
         g, "不透明度", key + "alpha", Widgets.style(p, k, id, "alpha", 65), 100, redraw.apply("alpha"));
-    slider(g, "边框", key + "edge", Widgets.style(p, k, id, "edge", 1), 6, redraw.apply("edge"));
     slider(
         g,
         "圆角",
