@@ -111,6 +111,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
         t.setPadding(px(10) + side, px(8), px(10) + side, px(8));
       }
     }
+    Controls.pressSpring(t);
     t.setOnClickListener(v -> r.run());
     return t;
   }
@@ -354,16 +355,96 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
       if (child.getAlpha() != alpha) child.setAlpha(alpha);
       if (child.getTranslationY() != offset) child.setTranslationY(offset);
       if (visible > 0) {
-        if (child instanceof Glass) child.invalidate();
-        else if (child instanceof ViewGroup vg) {
+        if (child instanceof Glass) {
+          child.invalidate();
+          animateGauges(child);
+        } else if (child instanceof ViewGroup vg) {
           for (int k = 0; k < vg.getChildCount(); k++)
-            if (vg.getChildAt(k) instanceof Glass g) g.invalidate();
+            if (vg.getChildAt(k) instanceof Glass g) {
+              g.invalidate();
+              animateGauges(g);
+            }
         }
       }
     }
     scroll.removeCallbacks(fadeFrame);
     if (pending) scroll.postOnAnimation(fadeFrame);
   }
+
+  void animateGauges(View v) {
+    if (v instanceof Controls.Gauge g) {
+      g.animateIn(transitions());
+    } else if (v instanceof ViewGroup vg) {
+      for (int i = 0; i < vg.getChildCount(); i++) animateGauges(vg.getChildAt(i));
+    }
+  }
+
+  void morphDrawer(
+      LinearLayout drawer, View chev, LinearLayout wrap, Drawable activeBg, boolean open) {
+    wrap.setBackground(open ? activeBg : null);
+    if (!transitions()) {
+      drawer.setVisibility(open ? View.VISIBLE : View.GONE);
+      drawer.getLayoutParams().height = open ? W : 0;
+      drawer.setAlpha(open ? 1f : 0f);
+      drawer.requestLayout();
+      chev.setRotation(open ? 90f : 0f);
+      return;
+    }
+    chev.animate()
+        .rotation(open ? 90f : 0f)
+        .setDuration(260)
+        .setInterpolator(new android.view.animation.OvershootInterpolator(1.2f))
+        .start();
+    if (open) {
+      drawer.setVisibility(View.VISIBLE);
+      drawer.setAlpha(0f);
+      int widthSpec =
+          View.MeasureSpec.makeMeasureSpec(max(1, wrap.getWidth()), View.MeasureSpec.EXACTLY);
+      int heightSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+      drawer.measure(widthSpec, heightSpec);
+      int targetH = drawer.getMeasuredHeight();
+      android.animation.ValueAnimator va = android.animation.ValueAnimator.ofInt(0, targetH);
+      va.setDuration(300);
+      va.setInterpolator(t -> 1f - Meteo.springOffset(t));
+      va.addUpdateListener(
+          a -> {
+            drawer.getLayoutParams().height = (int) a.getAnimatedValue();
+            drawer.setAlpha(min(1f, a.getAnimatedFraction() * 1.4f));
+            drawer.requestLayout();
+          });
+      va.addListener(
+          new android.animation.AnimatorListenerAdapter() {
+            public void onAnimationEnd(android.animation.Animator animation) {
+              drawer.getLayoutParams().height = W;
+              drawer.setAlpha(1f);
+              drawer.requestLayout();
+            }
+          });
+      va.start();
+    } else {
+      int startH = drawer.getHeight();
+      android.animation.ValueAnimator va = android.animation.ValueAnimator.ofInt(startH, 0);
+      va.setDuration(220);
+      va.setInterpolator(new android.view.animation.DecelerateInterpolator(2f));
+      va.addUpdateListener(
+          a -> {
+            drawer.getLayoutParams().height = (int) a.getAnimatedValue();
+            drawer.setAlpha(max(0f, 1f - a.getAnimatedFraction() * 1.3f));
+            drawer.requestLayout();
+          });
+      va.addListener(
+          new android.animation.AnimatorListenerAdapter() {
+            public void onAnimationEnd(android.animation.Animator animation) {
+              drawer.setVisibility(View.GONE);
+              drawer.getLayoutParams().height = 0;
+              drawer.requestLayout();
+            }
+          });
+      va.start();
+    }
+  }
+
+  double lastHeroTemp = Double.NaN;
 
   void base(String name, String title) {
     String next = name + "/" + (name.equals("home") ? db.active() : title);
@@ -603,12 +684,29 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
             px(286),
             (int) (getResources().getDisplayMetrics().heightPixels * .595f) - top - px(71)));
     text(hero, sky(f.code) + "   ·   体感 " + temp(f.n("apparent_temperature")), 18, WHITE);
-    TextView big = text(hero, temp(f.n("temperature_2m")), 106, WHITE);
+    double targetC = f.n("temperature_2m");
+    TextView big = text(hero, temp(targetC), 106, WHITE);
     big.setTypeface(Typeface.create("sans-serif-thin", 0));
     big.setLetterSpacing(-.055f);
     big.setSingleLine();
     big.setAutoSizeTextTypeUniformWithConfiguration(52, 110, 2, 2);
     big.setHeight(px(134));
+    if (transitions() && Double.isFinite(targetC)) {
+      double fromC =
+          Double.isFinite(lastHeroTemp) && Math.abs(lastHeroTemp - targetC) >= 0.8
+              ? lastHeroTemp
+              : targetC - 4.0;
+      android.animation.ValueAnimator roll =
+          android.animation.ValueAnimator.ofFloat((float) fromC, (float) targetC);
+      roll.setDuration(460);
+      roll.setInterpolator(new android.view.animation.DecelerateInterpolator(2.2f));
+      roll.addUpdateListener(
+          a -> {
+            if (big.isAttachedToWindow()) big.setText(temp((float) a.getAnimatedValue()));
+          });
+      roll.start();
+    }
+    lastHeroTemp = targetC;
     text(
         hero,
         "最高 "
@@ -765,45 +863,116 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
             modules[k]
                 + (k == 0 ? "   /   48 小时" : k == 1 ? "   /   " + days() + " 天" : ""));
     if (k == 0) {
-      LinearLayout tabs = row(g);
+      // Sliding liquid-glass segmented control (Motion / AffectUI morphing pill)
+      FrameLayout segWrap = new FrameLayout(this);
+      GradientDrawable trackBg = new GradientDrawable();
+      trackBg.setColor(0x28041628);
+      trackBg.setCornerRadius(px(18));
+      trackBg.setStroke(max(1, px(1)), 0x45d8f2ff);
+      segWrap.setBackground(trackBg);
+      segWrap.setPadding(px(4), px(4), px(4), px(4));
+      g.addView(segWrap, M, px(44));
+
+      View thumb = new View(this);
+      GradientDrawable thumbBg = new GradientDrawable();
+      thumbBg.setColor(0x587ad8ff);
+      thumbBg.setCornerRadius(px(14));
+      thumbBg.setStroke(max(1, px(1)), 0x88e8fbff);
+      thumb.setBackground(thumbBg);
+      segWrap.addView(thumb, new FrameLayout.LayoutParams(px(120), M));
+
+      LinearLayout tabs = new LinearLayout(this);
+      tabs.setOrientation(LinearLayout.HORIZONTAL);
+      tabs.setGravity(Gravity.CENTER_VERTICAL);
+      segWrap.addView(tabs, M, M);
+
       HorizontalScrollView hs = new HorizontalScrollView(this);
       hs.setHorizontalScrollBarEnabled(false);
       TextView[] buttons = new TextView[2];
       Runnable[] show = new Runnable[1];
+      boolean[] firstShow = {true};
       show[0] =
           () -> {
             int mode = p.getInt("hourlyMode", 0);
             hs.removeAllViews();
-            hs.addView(new Plot(this, mode), px(66 * 48), px(166));
-            buttons[0].setTextColor(mode == 0 ? ACCENT : SOFT);
-            buttons[1].setTextColor(mode == 1 ? ACCENT : SOFT);
+            Plot plot = new Plot(this, mode);
+            hs.addView(plot, px(66 * 48), px(166));
+            if (!firstShow[0] && transitions()) {
+              plot.setAlpha(0f);
+              plot.setTranslationY(px(8));
+              plot.animate()
+                  .alpha(1f)
+                  .translationY(0f)
+                  .setDuration(260)
+                  .setInterpolator(new android.view.animation.DecelerateInterpolator(2f))
+                  .start();
+            }
+            firstShow[0] = false;
+            buttons[0].setTextColor(mode == 0 ? WHITE : SOFT);
+            buttons[1].setTextColor(mode == 1 ? WHITE : SOFT);
+            int half = max(1, (segWrap.getWidth() - segWrap.getPaddingLeft() - segWrap.getPaddingRight()) / 2);
+            if (segWrap.getWidth() > 0) {
+              thumb.getLayoutParams().width = half;
+              thumb.requestLayout();
+              float tx = mode == 0 ? 0f : half;
+              if (transitions()) {
+                thumb
+                    .animate()
+                    .translationX(tx)
+                    .setDuration(280)
+                    .setInterpolator(new android.view.animation.OvershootInterpolator(1.05f))
+                    .start();
+              } else {
+                thumb.setTranslationX(tx);
+              }
+            }
           };
-      buttons[0] =
-          action(
-              tabs,
-              "温度曲线",
-              () -> {
-                p.edit().putInt("hourlyMode", 0).apply();
-                show[0].run();
-              });
-      buttons[1] =
-          action(
-              tabs,
-              "降水趋势",
-              () -> {
-                p.edit().putInt("hourlyMode", 1).apply();
-                show[0].run();
-              });
-      weight(buttons[0]);
-      weight(buttons[1]);
-      gap(g, 6);
+      segWrap.addOnLayoutChangeListener(
+          (v, l, t, r, b, ol, ot, or, ob) -> {
+            int w = r - l - v.getPaddingLeft() - v.getPaddingRight();
+            if (w <= 0) return;
+            int half = w / 2;
+            if (thumb.getLayoutParams().width != half) {
+              thumb.getLayoutParams().width = half;
+              thumb.requestLayout();
+              thumb.setTranslationX(p.getInt("hourlyMode", 0) == 0 ? 0f : half);
+            }
+          });
+      String[] tabNames = {"温度曲线", "降水趋势"};
+      for (int idx = 0; idx < 2; idx++) {
+        int targetMode = idx;
+        TextView btn = new TextView(this);
+        btn.setText(tabNames[idx]);
+        btn.setTextSize(14);
+        btn.setGravity(Gravity.CENTER);
+        btn.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        Controls.pressSpring(btn);
+        btn.setOnClickListener(
+            v -> {
+              if (p.getInt("hourlyMode", 0) == targetMode) return;
+              p.edit().putInt("hourlyMode", targetMode).apply();
+              show[0].run();
+            });
+        tabs.addView(btn, new LinearLayout.LayoutParams(0, M, 1));
+        buttons[idx] = btn;
+      }
+      gap(g, 8);
       g.addView(hs, M, px(166));
       show[0].run();
       text(g, "轻触时段查看风速与降水详情", 12, SOFT);
     } else if (k == 1) {
+      // Inline spring accordion with ambient weather tint glow
+      LinearLayout[] activeDrawer = {null};
+      View[] activeChevron = {null};
+      LinearLayout[] activeRow = {null};
       for (int j = 0; j < days(); j++) {
         int i = j;
-        LinearLayout l = row(g);
+        LinearLayout itemWrap = new LinearLayout(this);
+        itemWrap.setOrientation(LinearLayout.VERTICAL);
+        itemWrap.setPadding(px(6), px(2), px(6), px(2));
+        g.addView(itemWrap, M, W);
+
+        LinearLayout l = row(itemWrap);
         l.setMinimumHeight(px(46));
         String day =
             LocalDate.parse(at(f.d, "time", i))
@@ -820,7 +989,64 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
         TextView hi = text(l, temp(f.day("temperature_2m_max", i)), 15, WHITE);
         hi.setGravity(17);
         hi.setMinWidth(px(41));
-        l.setOnClickListener(v -> dayInfo(i));
+        TextView chev = text(l, "›", 18, SOFT);
+        chev.setPadding(px(4), 0, px(2), 0);
+
+        LinearLayout drawer = new LinearLayout(this);
+        drawer.setOrientation(LinearLayout.VERTICAL);
+        drawer.setPadding(px(8), px(4), px(8), px(10));
+        drawer.setVisibility(View.GONE);
+        itemWrap.addView(drawer, M, 0);
+
+        int dayCode = (int) f.day("weather_code", i);
+        int ambientGlow =
+            dayCode >= 51
+                ? 0x3058b4ff
+                : dayCode == 0 || dayCode == 1 ? 0x30ffcb75 : 0x2a88c8e8;
+        GradientDrawable expandedBg =
+            new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR, new int[] {ambientGlow, 0x16091e34});
+        expandedBg.setCornerRadius(px(16));
+        expandedBg.setStroke(max(1, px(1)), 0x40dcf5ff);
+
+        Controls.pressSpring(l);
+        l.setOnClickListener(
+            v -> {
+              boolean opening = drawer.getVisibility() != View.VISIBLE;
+              if (activeDrawer[0] != null && activeDrawer[0] != drawer) {
+                morphDrawer(activeDrawer[0], activeChevron[0], activeRow[0], null, false);
+                activeDrawer[0] = null;
+                activeChevron[0] = null;
+                activeRow[0] = null;
+              }
+              if (opening && drawer.getChildCount() == 0) {
+                text(
+                    drawer,
+                    sky(dayCode)
+                        + "  ·  日出 "
+                        + f.sun("sunrise", i)
+                        + "  /  日落 "
+                        + f.sun("sunset", i),
+                    13,
+                    ACCENT);
+                metric(drawer, "最大风速", wind(f.day("wind_speed_10m_max", i)));
+                metric(drawer, "降水量", at(f.d, "precipitation_sum", i) + " mm");
+                metric(drawer, "紫外线峰值", num(f.day("uv_index_max", i)) + " (" + uvLevel(f.day("uv_index_max", i)) + ")");
+                TextView more = text(drawer, "查看完整分日详情  ›", 13, ACCENT);
+                more.setPadding(0, px(6), 0, px(2));
+                more.setOnClickListener(mv -> dayInfo(i));
+              }
+              morphDrawer(drawer, chev, itemWrap, expandedBg, opening);
+              if (opening) {
+                activeDrawer[0] = drawer;
+                activeChevron[0] = chev;
+                activeRow[0] = itemWrap;
+              } else {
+                activeDrawer[0] = null;
+                activeChevron[0] = null;
+                activeRow[0] = null;
+              }
+            });
       }
       action(
           g,
@@ -1237,17 +1463,41 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
       Forecast cf = db.cached(id);
       LinearLayout card = new LinearLayout(this);
       card.setOrientation(LinearLayout.VERTICAL);
-      card.setPadding(px(14), px(12), px(12), px(12));
-      int c1 = cf == null ? 0x38153b59 : cf.n("is_day") == 1 ? 0x5522697a : 0x66141d38;
-      int c2 = cf == null ? 0x260c2238 : cf.n("is_day") == 1 ? 0x440e3f4c : 0x55090d1c;
+      card.setPadding(px(16), px(14), px(12), px(14));
+      boolean isRain = cf != null && (cf.code >= 51 || cf.n("precipitation") > 0);
+      boolean isDay = cf != null && cf.n("is_day") == 1;
+      int c1 =
+          cf == null
+              ? 0x3a153b59
+              : isRain ? 0x621b3854 : isDay ? 0x5c277688 : 0x6c172140;
+      int c2 =
+          cf == null
+              ? 0x260c2238
+              : isRain ? 0x4e0c1a2e : isDay ? 0x48104252 : 0x580a0f20;
       GradientDrawable cardBg =
           new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] {c1, c2});
-      cardBg.setCornerRadius(px(20));
-      cardBg.setStroke(max(1, px(1)), active ? 0xccaeecff : 0x45ffffff);
+      cardBg.setCornerRadius(px(22));
+      cardBg.setStroke(max(1, px(active ? 2 : 1)), active ? 0xddaeecff : 0x48ffffff);
       card.setBackground(cardBg);
+      card.setElevation(px(active ? 7 : 3));
       LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(M, W);
-      clp.bottomMargin = px(10);
+      clp.bottomMargin = px(11);
       favorites.addView(card, clp);
+      if (transitions()) {
+        card.setAlpha(0f);
+        card.setTranslationY(px(24));
+        card.setScaleX(.94f);
+        card.setScaleY(.94f);
+        card.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setStartDelay(min(320, i * 48L))
+            .setDuration(420)
+            .setInterpolator(t -> 1f - Meteo.springOffset(t))
+            .start();
+      }
 
       LinearLayout topRow = row(card);
       LinearLayout info = new LinearLayout(this);
@@ -1313,6 +1563,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
                       })
                   .setNegativeButton("取消", null)
                   .show());
+      Controls.pressSpring(card);
       card.setOnClickListener(v -> choose(x));
       if (arr.length() > 1) dragHandle(card, card);
     }
@@ -1773,7 +2024,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     logo.setImageResource(R.drawable.crystal);
     body.addView(logo, M, px(88));
     text(body, "乐游天气", 28, WHITE).setGravity(Gravity.CENTER);
-    text(body, "Leyo Weather   ·   v2.0.3", 15, WHITE).setGravity(Gravity.CENTER);
+    text(body, "Leyo Weather   ·   v2.1.0", 15, WHITE).setGravity(Gravity.CENTER);
     gap(body, 24);
     Glass g = panel("开发者");
     text(g, "By:Dons", 22, WHITE);

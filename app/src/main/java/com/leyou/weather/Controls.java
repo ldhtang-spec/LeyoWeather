@@ -7,6 +7,8 @@ import android.content.Context;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.view.*;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
 import android.widget.EditText;
 import java.util.function.IntConsumer;
 
@@ -28,6 +30,31 @@ final class Controls {
     int h = Math.round(14 * dp), v = Math.round(12 * dp);
     input.setPadding(h, v, h, v);
     input.setMinHeight(Math.round(48 * dp));
+  }
+
+  /** Tactile spring press feedback (0.97x compress on touch, soft spring bounce on release). */
+  static void pressSpring(View v) {
+    v.setOnTouchListener(
+        (view, e) -> {
+          if (!ValueAnimator.areAnimatorsEnabled()) return false;
+          int a = e.getActionMasked();
+          if (a == MotionEvent.ACTION_DOWN) {
+            view.animate()
+                .scaleX(.972f)
+                .scaleY(.972f)
+                .setDuration(90)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
+          } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+            view.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(260)
+                .setInterpolator(new OvershootInterpolator(2.1f))
+                .start();
+          }
+          return false;
+        });
   }
 
   /** Pill-shaped liquid-glass switch with smooth animated thumb. */
@@ -205,9 +232,15 @@ final class Controls {
     final float dp;
     final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     final RectF rect = new RectF();
+    final Path head = new Path();
     final int kind;
     final float v1;
     final int tint;
+    private Shader uvShader;
+    private float uvShaderW;
+    private float progress = 1f;
+    private boolean animated;
+    private ValueAnimator anim;
 
     Gauge(Context c, int kind, float v1, int tint) {
       super(c);
@@ -215,6 +248,34 @@ final class Controls {
       this.kind = kind;
       this.v1 = v1;
       this.tint = tint;
+      if (ValueAnimator.areAnimatorsEnabled()) progress = 0f;
+    }
+
+    /** Ola-style continuous spring interpolation triggered when card scrolls into view. */
+    void animateIn(boolean allowMotion) {
+      if (animated) return;
+      animated = true;
+      if (!allowMotion || !ValueAnimator.areAnimatorsEnabled()) {
+        progress = 1f;
+        invalidate();
+        return;
+      }
+      if (anim != null) anim.cancel();
+      anim = ValueAnimator.ofFloat(0f, 1f);
+      anim.setDuration(640);
+      anim.setInterpolator(t -> 1f - Meteo.springOffset(t));
+      anim.addUpdateListener(
+          a -> {
+            progress = (float) a.getAnimatedValue();
+            invalidate();
+          });
+      anim.start();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+      super.onDetachedFromWindow();
+      if (anim != null) anim.cancel();
     }
 
     @Override
@@ -222,6 +283,7 @@ final class Controls {
       float w = getWidth(), h = getHeight();
       if (w < 4 || h < 4) return;
       p.setShader(null);
+      float k = progress;
       if (kind == 0) {
         // Wind compass
         float cx = w / 2f, cy = h / 2f, r = min(w, h) * .42f;
@@ -247,13 +309,13 @@ final class Controls {
         c.drawText("北", cx, cy - r + 13 * dp, p);
         if (Float.isFinite(v1)) {
           c.save();
-          c.rotate(v1, cx, cy);
+          c.rotate(v1 - (1f - k) * 115f, cx, cy);
           p.setStrokeWidth(2.4f * dp);
           p.setStrokeCap(Paint.Cap.ROUND);
           p.setColor(ACCENT);
           c.drawLine(cx, cy + r * .45f, cx, cy - r * .62f, p);
           p.setStyle(Paint.Style.FILL);
-          Path head = new Path();
+          head.rewind();
           head.moveTo(cx, cy - r * .76f);
           head.lineTo(cx - 4 * dp, cy - r * .48f);
           head.lineTo(cx + 4 * dp, cy - r * .48f);
@@ -269,19 +331,23 @@ final class Controls {
         float barH = 6 * dp, cy = h / 2f, r = barH / 2f, pad = 4 * dp;
         rect.set(pad, cy - r, w - pad, cy + r);
         p.setStyle(Paint.Style.FILL);
-        p.setShader(
-            new LinearGradient(
-                pad,
-                cy,
-                w - pad,
-                cy,
-                new int[] {0xff5ee38f, 0xffffe056, 0xffff9243, 0xffff4d6d, 0xffb36bff},
-                null,
-                Shader.TileMode.CLAMP));
+        if (uvShader == null || uvShaderW != w) {
+          uvShader =
+              new LinearGradient(
+                  pad,
+                  cy,
+                  w - pad,
+                  cy,
+                  new int[] {0xff5ee38f, 0xffffe056, 0xffff9243, 0xffff4d6d, 0xffb36bff},
+                  null,
+                  Shader.TileMode.CLAMP);
+          uvShaderW = w;
+        }
+        p.setShader(uvShader);
         c.drawRoundRect(rect, r, r, p);
         p.setShader(null);
-        float t = Float.isFinite(v1) ? max(0f, min(1f, v1 / 11f)) : 0f;
-        float mx = pad + t * (w - 2 * pad);
+        float t = (Float.isFinite(v1) ? max(0f, min(1f, v1 / 11f)) : 0f) * max(0f, min(1.06f, k));
+        float mx = pad + min(1f, t) * (w - 2 * pad);
         p.setColor(0x5500162b);
         c.drawCircle(mx, cy, 6.2f * dp, p);
         p.setColor(WHITE);
@@ -293,9 +359,10 @@ final class Controls {
         p.setStyle(Paint.Style.FILL);
         p.setColor(0x32ffffff);
         c.drawRoundRect(rect, r, r, p);
-        float t = Float.isFinite(v1) ? max(0f, min(1f, v1)) : 0f;
+        float t =
+            (Float.isFinite(v1) ? max(0f, min(1f, v1)) : 0f) * max(0f, min(1.04f, k));
         if (t > .02f) {
-          rect.set(0, cy - r, max(barH, w * t), cy + r);
+          rect.set(0, cy - r, max(barH, min(w, w * t)), cy + r);
           p.setColor(tint);
           c.drawRoundRect(rect, r, r, p);
         }
@@ -308,10 +375,13 @@ final class Controls {
         p.setStrokeWidth(5 * dp);
         p.setColor(0x36ffffff);
         c.drawArc(rect, 190, 160, false, p);
-        float t = Float.isFinite(v1) ? max(0f, min(1f, (v1 - 960f) / 90f)) : .5f;
+        float t =
+            (Float.isFinite(v1) ? max(0f, min(1f, (v1 - 960f) / 90f)) : .5f)
+                * max(0f, min(1.05f, k));
+        float sweep = min(160f, 160 * t);
         p.setColor(ACCENT);
-        c.drawArc(rect, 190, 160 * t, false, p);
-        double ang = toRadians(190 + 160 * t);
+        c.drawArc(rect, 190, sweep, false, p);
+        double ang = toRadians(190 + sweep);
         float px = cx + (float) cos(ang) * r, py = cy + (float) sin(ang) * r;
         p.setStyle(Paint.Style.FILL);
         p.setColor(WHITE);
