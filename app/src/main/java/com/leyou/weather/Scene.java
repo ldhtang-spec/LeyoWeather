@@ -51,45 +51,45 @@ class Scene extends View {
 
   static final Palette[] PALETTES = {
     new Palette(
-        0xff225d55,
-        0xffffcf95,
-        0xff061d20,
-        0xff457363,
-        0xff34796b,
-        0xff082f2d,
-        0xff0b342b,
-        0xffffc991,
-        0xffff854f),
+        0xff4ea3f5,
+        0xffd2eeff,
+        0xff0d2240,
+        0xff2f5b8a,
+        0xff44addb,
+        0xff2272a0,
+        0xff1f5c7e,
+        0xffffd6ad,
+        0xffff9a6c),
     new Palette(
-        0xff16739b,
-        0xffdaf9ff,
-        0xff061930,
-        0xff4485ac,
-        0xff3d9db9,
-        0xff062944,
-        0xff174a6a,
-        0xffffd8ce,
-        0xffffad8b),
+        0xff3a97e8,
+        0xffe4f7ff,
+        0xff0a1e38,
+        0xff3b78a6,
+        0xff52bce0,
+        0xff2178a4,
+        0xff1d6188,
+        0xffffdfd4,
+        0xffffb594),
     new Palette(
-        0xff18171f,
-        0xff87768d,
+        0xff262a3a,
+        0xff7a86a0,
         0xff08080e,
         0xff372d47,
-        0xff453c51,
-        0xff0b0a11,
-        0xff0e0c16,
+        0xff4a445c,
+        0xff11101a,
+        0xff14121f,
         0xffb17e91,
         0xffa35f75),
     new Palette(
-        0xff693875,
-        0xffffaecc,
+        0xff6e6ae0,
+        0xffffd2e6,
         0xff230f39,
         0xff964c92,
-        0xff30af9f,
-        0xff251431,
-        0xff421841,
-        0xffefabaa,
-        0xffff7393)
+        0xff4cc4c4,
+        0xff355888,
+        0xff42346e,
+        0xffffc2be,
+        0xffff86a4)
   };
   final Palette palette;
   int skyMiddle;
@@ -122,9 +122,9 @@ class Scene extends View {
           new RadialGradient(
               w * sunX,
               h * sunY,
-              w * .37f,
-              new int[] {0xffffffff, 0x99ffedb1, 0x33fff5cb, 0x00fff7cf},
-              new float[] {0, .14f, .47f, 1},
+              w * .44f,
+              new int[] {0xffffffff, 0xd8fff8df, 0x52fff7d6, 0x00ffffff},
+              new float[] {0, .18f, .46f, 1},
               Shader.TileMode.CLAMP);
       sunShaderW = w;
       sunShaderH = h;
@@ -155,13 +155,14 @@ class Scene extends View {
 
   private Shader cachedVignette(float w, float h) {
     if (vignetteShader == null || vignetteW != w || vignetteH != h) {
+      int scrimAlpha = night ? 0x54000000 : 0x1c000000;
       vignetteShader =
           new LinearGradient(
               0,
               h * .34f,
               w * .78f,
               h * .26f,
-              (water & 0xffffff) | 0x88000000,
+              (water & 0xffffff) | scrimAlpha,
               water & 0xffffff,
               Shader.TileMode.CLAMP);
       vignetteW = w;
@@ -246,6 +247,7 @@ class Scene extends View {
     skyShader = null;
     sunShader = null;
     knollShader = null;
+    vignetteShader = null;
     frost = null;
     invalidate();
   }
@@ -281,9 +283,9 @@ class Scene extends View {
     int selection = prefs.getInt("theme", 0);
     theme = activeTheme(selection, (getResources().getConfiguration().uiMode & 48) == 32);
     palette = PALETTES[theme];
-    float cover = clear ? 0 : storm ? .65f : fog ? .53f : .39f;
-    dayTop = blend(palette.zenith(), storm ? 0xff1a2029 : 0xff52606c, cover);
-    dayEdge = blend(palette.haze(), storm ? 0xff687781 : 0xffb7c5ce, cover);
+    float cover = clear ? 0 : storm ? .62f : fog ? .45f : .34f;
+    dayTop = blend(palette.zenith(), storm ? 0xff364354 : 0xff7a93ab, cover);
+    dayEdge = blend(palette.haze(), storm ? 0xff8091a3 : 0xffd5e1eb, cover);
     horizon = dayEdge;
     water = palette.depth();
     boolean autumn = now.getMonthValue() >= 9 && now.getMonthValue() <= 10;
@@ -443,10 +445,24 @@ class Scene extends View {
     } else if (!night && clear) {
       float x = w * sunX, y = h * sunY;
       p.setShader(cachedSun(w, h));
-      c.drawCircle(x, y, w * .37f, p);
+      c.drawCircle(x, y, w * .44f, p);
       p.setShader(null);
-      p.setColor(blend(0xfffff8d9, 0xffffb064, warmth));
-      c.drawCircle(x, y, w * .047f, p);
+      // Soft radiant sunburst rays matching bright clear-sky sunlight
+      c.save();
+      c.translate(x, y);
+      p.setStyle(Paint.Style.STROKE);
+      p.setStrokeCap(Paint.Cap.ROUND);
+      for (int ray = 0; ray < 8; ray++) {
+        float rayLen = w * (ray % 2 == 0 ? .24f : .17f);
+        p.setColor(0x34ffffff);
+        p.setStrokeWidth(w * .009f);
+        c.drawLine(0, -w * .06f, 0, -rayLen, p);
+        c.rotate(45f);
+      }
+      c.restore();
+      p.setStyle(Paint.Style.FILL);
+      p.setColor(blend(0xffffffff, 0xffffcf86, warmth));
+      c.drawCircle(x, y, w * .058f, p);
     }
     for (int j = 0; j < 3; j++) {
       float x = (t * breeze * (3 + j * 2) + j * w * .42f) % w, y = h * (.11f + j * .087f);
@@ -461,7 +477,7 @@ class Scene extends View {
     p.setColorFilter(mountainTint);
     c.drawBitmap(hills, null, rect, p);
     p.setColorFilter(null);
-    if (fog || snowing || rain) c.drawColor(fog ? 0x77879cb2 : snowing ? 0x4496b4cb : 0x440a192d);
+    if (fog || snowing || rain) c.drawColor(fog ? 0x5c9eb2c4 : snowing ? 0x36a4c2d8 : 0x2a0f253c);
     if (fog || snowing || twilight) {
       for (int n = 0; n < 2; n++) {
         float x = (t * breeze * (4 + n * 2) + n * w * .55f) % w;
@@ -560,7 +576,7 @@ class Scene extends View {
     tint.setShader(null);
     tint.setColorFilter(mountainTint);
     c.drawBitmap(hills, null, new RectF(-x * .045f, y * .366f, x * 1.045f, y * 1.12f), tint);
-    if (fog || snowing || rain) c.drawColor(fog ? 0x77879cb2 : snowing ? 0x4496b4cb : 0x440a192d);
+    if (fog || snowing || rain) c.drawColor(fog ? 0x5c9eb2c4 : snowing ? 0x36a4c2d8 : 0x2a0f253c);
     frostWidth = w;
     frostHeight = h;
     frostBlur = blur;

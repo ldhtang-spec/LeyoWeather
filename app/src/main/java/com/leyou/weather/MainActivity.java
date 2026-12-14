@@ -521,6 +521,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
       bar.addView(backButton, params);
     } else action(bar, "☰", this::cities).setContentDescription("城市管理");
     headline = text(bar, title, 17, WHITE);
+    headline.setShadowLayer(3 * dp, 0, dp, 0x36083058);
     weight(headline);
     headline.setSingleLine();
     headline.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -726,7 +727,9 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
         max(
             px(286),
             (int) (getResources().getDisplayMetrics().heightPixels * .595f) - top - px(71)));
-    text(hero, sky(f.code) + "   ·   体感 " + temp(f.n("apparent_temperature")), 18, WHITE);
+    TextView condView =
+        text(hero, sky(f.code) + "   ·   体感 " + temp(f.n("apparent_temperature")), 18, WHITE);
+    condView.setShadowLayer(4 * dp, 0, dp, 0x3808325a);
     double targetC = f.n("temperature_2m");
     TextView big = text(hero, temp(targetC), 106, WHITE);
     big.setTypeface(Typeface.create("sans-serif-thin", 0));
@@ -734,6 +737,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     big.setSingleLine();
     big.setAutoSizeTextTypeUniformWithConfiguration(52, 110, 2, 2);
     big.setHeight(px(134));
+    big.setShadowLayer(6 * dp, 0, 2 * dp, 0x3408325a);
     if (transitions() && Double.isFinite(targetC)) {
       double fromC =
           Double.isFinite(lastHeroTemp) && Math.abs(lastHeroTemp - targetC) >= 0.8
@@ -750,14 +754,16 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
       roll.start();
     }
     lastHeroTemp = targetC;
-    text(
-        hero,
-        "最高 "
-            + temp(f.day("temperature_2m_max", 0))
-            + "     最低 "
-            + temp(f.day("temperature_2m_min", 0)),
-        17,
-        WHITE);
+    TextView rangeView =
+        text(
+            hero,
+            "最高 "
+                + temp(f.day("temperature_2m_max", 0))
+                + "     最低 "
+                + temp(f.day("temperature_2m_min", 0)),
+            17,
+            WHITE);
+    rangeView.setShadowLayer(4 * dp, 0, dp, 0x3808325a);
     status =
         text(
             hero,
@@ -767,8 +773,10 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
                 + clock(f.time.toLocalTime()),
             13,
             WHITE);
+    status.setShadowLayer(3 * dp, 0, dp, 0x3808325a);
     if (!message.isEmpty()) text(hero, message, 13, WHITE);
-    if (p.getBoolean("lunar", true)) text(hero, lunar(), 14, WHITE);
+    if (p.getBoolean("lunar", true))
+      text(hero, lunar(), 14, WHITE).setShadowLayer(3 * dp, 0, dp, 0x3808325a);
     List<Alerts.Warning> warnings = Alerts.forCity(p, city, f.zone.getId());
     if (!warnings.isEmpty()) {
       Glass alertCard = panel("");
@@ -1124,15 +1132,11 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
         itemWrap.addView(drawer, M, 0);
 
         int dayCode = (int) f.day("weather_code", i);
-        int ambientGlow =
-            dayCode >= 51
-                ? 0x3058b4ff
-                : dayCode == 0 || dayCode == 1 ? 0x30ffcb75 : 0x2a88c8e8;
         GradientDrawable expandedBg =
             new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR, new int[] {ambientGlow, 0x16091e34});
+                GradientDrawable.Orientation.TL_BR, new int[] {0x2ad6f0ff, 0x160a243d});
         expandedBg.setCornerRadius(px(16));
-        expandedBg.setStroke(max(1, px(1)), 0x40dcf5ff);
+        expandedBg.setStroke(max(1, px(1)), 0x44dff6ff);
 
         Controls.pressSpring(l);
         l.setOnClickListener(
@@ -1155,8 +1159,13 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
                     13,
                     ACCENT);
                 metric(drawer, "最大风速", wind(f.day("wind_speed_10m_max", i)));
-                metric(drawer, "降水量", at(f.d, "precipitation_sum", i) + " mm");
-                metric(drawer, "紫外线峰值", num(f.day("uv_index_max", i)) + " (" + uvLevel(f.day("uv_index_max", i)) + ")");
+                String psum = at(f.d, "precipitation_sum", i);
+                metric(drawer, "降水量", psum.equals("—") ? "—" : psum + " mm");
+                double umax = f.day("uv_index_max", i);
+                metric(
+                    drawer,
+                    "紫外线峰值",
+                    Double.isFinite(umax) ? num(umax) + " (" + uvLevel(umax) + ")" : "—");
                 TextView more = text(drawer, "查看完整分日详情  ›", 13, ACCENT);
                 more.setPadding(0, px(6), 0, px(2));
                 more.setOnClickListener(mv -> dayInfo(i));
@@ -2149,7 +2158,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     logo.setImageResource(R.drawable.crystal);
     body.addView(logo, M, px(88));
     text(body, "乐游天气", 28, WHITE).setGravity(Gravity.CENTER);
-    text(body, "Leyo Weather   ·   v2.1.2", 15, WHITE).setGravity(Gravity.CENTER);
+    text(body, "Leyo Weather   ·   v2.1.3", 15, WHITE).setGravity(Gravity.CENTER);
     gap(body, 24);
     Glass g = panel("开发者");
     text(g, "By:Dons", 22, WHITE);
