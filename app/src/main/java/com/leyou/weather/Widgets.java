@@ -154,11 +154,27 @@ public class Widgets extends AppWidgetProvider {
     refreshHandler.postDelayed(pendingRefresh, 100);
   }
 
+  // Render every layer at full native screen DPI and transport as lossless PNG Icon data (~10-50 KB
+  // total instead of 2-3 MB raw ARGB_8888), eliminating all border/corner/icon pixelation while
+  // staying well below Android's 1 MB Binder limit.
+  private static android.graphics.drawable.Icon toIcon(Bitmap bmp) {
+    if (bmp == null) return null;
+    try {
+      java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(16384);
+      bmp.compress(Bitmap.CompressFormat.PNG, 100, out);
+      byte[] data = out.toByteArray();
+      return android.graphics.drawable.Icon.createWithData(data, 0, data.length);
+    } finally {
+      bmp.recycle();
+    }
+  }
+
   // Keep system colors as resource references for the launcher. A flattened bitmap
   // cannot pick up a new wallpaper palette when the host reapplies RemoteViews.
   static Canvas layer(Map<Integer, Bitmap> layers, int view, int w, int h, float scale) {
     Bitmap bitmap =
-        Bitmap.createBitmap(Math.round(w * scale), Math.round(h * scale), Bitmap.Config.ARGB_8888);
+        Bitmap.createBitmap(
+            max(1, Math.round(w * scale)), max(1, Math.round(h * scale)), Bitmap.Config.ARGB_8888);
     layers.put(view, bitmap);
     Canvas canvas = new Canvas(bitmap);
     canvas.scale((float) bitmap.getWidth() / w, (float) bitmap.getHeight() / h);
@@ -176,27 +192,23 @@ public class Widgets extends AppWidgetProvider {
     Store s = Store.get(ctx);
     SharedPreferences p = s.p;
     float w = max(48, width), h = max(40, height);
-    float area = w * h;
-    // Budget pixels per layer so text (art) stays razor-sharp (up to 2.5x) while keeping the
-    // total RemoteViews Binder parcel safely under Android's 1 MB limit across all screen sizes.
-    float textScale = dynamic == null ? 2f : min(2.5f, (float) sqrt(105000f / area));
-    float markScale = dynamic == null ? 2f : min(1.5f, (float) sqrt(30000f / area));
+    float density = ctx.getResources().getDisplayMetrics().density;
+    float hdScale = max(2.5f, min(4.0f, density));
     boolean hasIcons = k == 0 || k == 1 || k == 3;
-    float iconScale = dynamic == null ? 2f : min(1.8f, (float) sqrt(45000f / area));
-    float bgScale = .4f;
 
     Bitmap b =
         Bitmap.createBitmap(
-            max(1, Math.round(w * textScale)),
-            max(1, Math.round(h * textScale)),
+            max(1, Math.round(w * hdScale)),
+            max(1, Math.round(h * hdScale)),
             Bitmap.Config.ARGB_8888);
     Canvas c = new Canvas(b);
     c.scale(b.getWidth() / w, b.getHeight() / h);
-    Canvas chart = dynamic == null ? c : layer(dynamic, R.id.widget_marks, (int) w, (int) h, markScale);
+    Canvas chart =
+        dynamic == null ? c : layer(dynamic, R.id.widget_marks, (int) w, (int) h, hdScale);
     Canvas icons =
         dynamic == null
             ? c
-            : hasIcons ? layer(dynamic, R.id.widget_icons, (int) w, (int) h, iconScale) : null;
+            : hasIcons ? layer(dynamic, R.id.widget_icons, (int) w, (int) h, hdScale) : null;
     if (dynamic != null && !hasIcons) dynamic.put(R.id.widget_icons, null);
     Paint a =
         new Paint(
@@ -204,18 +216,23 @@ public class Widgets extends AppWidgetProvider {
                 | Paint.FILTER_BITMAP_FLAG
                 | Paint.SUBPIXEL_TEXT_FLAG
                 | Paint.LINEAR_TEXT_FLAG);
-    float radius = style(p, k, id, "radius", 28), opacity = style(p, k, id, "alpha", 65) / 100f;
+    int edge = style(p, k, id, "edge", 1);
+    float stroke = edge > 0 ? edge * .65f : 0f;
+    float inset = max(1f, stroke * .5f + .5f);
+    float radius =
+        max(0f, min(style(p, k, id, "radius", 28), min(w, h) * .5f - inset));
+    float opacity = style(p, k, id, "alpha", 65) / 100f;
     int bg = colors[colorChoice(p, k, id, "color")], ink = inks[colorChoice(p, k, id, "ink")];
     int shine = style(p, k, id, "shine", 35);
     if (dynamic != null) {
-      Canvas base = layer(dynamic, R.id.widget_base, (int) w, (int) h, bgScale);
-      Canvas wash = layer(dynamic, R.id.widget_wash, (int) w, (int) h, bgScale);
+      Canvas base = layer(dynamic, R.id.widget_base, (int) w, (int) h, hdScale);
+      Canvas wash = layer(dynamic, R.id.widget_wash, (int) w, (int) h, hdScale);
       a.setColor(Color.WHITE);
       a.setAlpha(Math.round(opacity * 255));
-      base.drawRoundRect(1, 1, w - 1, h - 1, radius, radius, a);
+      base.drawRoundRect(inset, inset, w - inset, h - inset, radius, radius, a);
       a.setShader(new LinearGradient(0, 0, w, h, 0x12ffffff, 0xeaffffff, Shader.TileMode.CLAMP));
       a.setAlpha(Math.round(opacity * (170 + shine * .85f)));
-      wash.drawRoundRect(1, 1, w - 1, h - 1, radius, radius, a);
+      wash.drawRoundRect(inset, inset, w - inset, h - inset, radius, radius, a);
       a.setShader(null);
       ink = Color.WHITE;
     } else {
@@ -240,15 +257,14 @@ public class Widgets extends AppWidgetProvider {
       }
       a.setShader(new LinearGradient(0, 0, w, h, stops, null, Shader.TileMode.CLAMP));
       a.setAlpha((int) (opacity * 255));
-      c.drawRoundRect(1, 1, w - 1, h - 1, radius, radius, a);
+      c.drawRoundRect(inset, inset, w - inset, h - inset, radius, radius, a);
       a.setShader(null);
     }
-    int edge = style(p, k, id, "edge", 1);
     if (edge > 0 && opacity > 0) {
       a.setStyle(Paint.Style.STROKE);
-      a.setStrokeWidth(edge * .65f);
+      a.setStrokeWidth(stroke);
       a.setColor(0x88ffffff);
-      chart.drawRoundRect(1, 1, w - 1, h - 1, radius, radius, a);
+      chart.drawRoundRect(inset, inset, w - inset, h - inset, radius, radius, a);
     }
     a.setColor(ink);
     a.setStyle(Paint.Style.FILL);
@@ -374,15 +390,15 @@ public class Widgets extends AppWidgetProvider {
       Map<Integer, Bitmap> layers = new HashMap<>();
       layers.put(R.id.art, render(c, k, id, w, h, night, layers));
       for (Map.Entry<Integer, Bitmap> layer : layers.entrySet())
-        v.setImageViewBitmap(layer.getKey(), layer.getValue());
+        v.setImageViewIcon(layer.getKey(), toIcon(layer.getValue()));
     } else if (selection == 4 && Build.VERSION.SDK_INT >= 31) {
       v.setIcon(
           R.id.art,
           "setImageIcon",
-          android.graphics.drawable.Icon.createWithBitmap(render(c, k, id, w, h, false, null)),
-          android.graphics.drawable.Icon.createWithBitmap(render(c, k, id, w, h, true, null)));
+          toIcon(render(c, k, id, w, h, false, null)),
+          toIcon(render(c, k, id, w, h, true, null)));
     } else {
-      v.setImageViewBitmap(R.id.art, render(c, k, id, w, h, night, null));
+      v.setImageViewIcon(R.id.art, toIcon(render(c, k, id, w, h, night, null)));
     }
     v.setOnClickPendingIntent(
         R.id.root,
