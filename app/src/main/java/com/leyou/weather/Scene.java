@@ -220,28 +220,26 @@ class Scene extends View {
     warmth = clear ? sky.warmth() : 0;
     twilight = warmth > .2f;
     float light = sky.light();
-    top = blend(palette.nightSky(), dayTop, light);
+    top = blend(PALETTES[0].nightSky(), dayTop, light);
     horizon =
         blend(
-            clear ? palette.nightHaze() : blend(palette.nightHaze(), 0xff273143, .45f),
+            clear ? PALETTES[0].nightHaze() : blend(PALETTES[0].nightHaze(), 0xff273143, .45f),
             dayEdge,
             light);
     horizon =
         blend(
             horizon,
-            sunX < .5f && !night || sunX > .5f && night ? palette.dawn() : palette.sunset(),
+            sunX < .5f && !night || sunX > .5f && night ? PALETTES[0].dawn() : PALETTES[0].sunset(),
             warmth * .93f);
     skyMiddle = blend(top, horizon, .49f);
-    if (theme == 3 && clear)
-      skyMiddle = blend(skyMiddle, night ? 0xff36b9a7 : 0xffdb5c9a, night ? .44f : .52f);
     mountainTint =
         light < 1
             ? new PorterDuffColorFilter(
                 Color.argb(
                     (int) (176 * (1 - light)),
-                    Color.red(palette.nightSky()),
-                    Color.green(palette.nightSky()),
-                    Color.blue(palette.nightSky())),
+                    Color.red(PALETTES[0].nightSky()),
+                    Color.green(PALETTES[0].nightSky()),
+                    Color.blue(PALETTES[0].nightSky())),
                 PorterDuff.Mode.SRC_ATOP)
             : null;
     skyShader = null;
@@ -283,19 +281,19 @@ class Scene extends View {
     int selection = prefs.getInt("theme", 0);
     theme = activeTheme(selection, (getResources().getConfiguration().uiMode & 48) == 32);
     palette = PALETTES[theme];
+    Palette natural = PALETTES[0];
     float cover = clear ? 0 : storm ? .62f : fog ? .45f : .34f;
-    dayTop = blend(palette.zenith(), storm ? 0xff364354 : 0xff7a93ab, cover);
-    dayEdge = blend(palette.haze(), storm ? 0xff8091a3 : 0xffd5e1eb, cover);
+    dayTop = blend(natural.zenith(), storm ? 0xff364354 : 0xff7a93ab, cover);
+    dayEdge = blend(natural.haze(), storm ? 0xff8091a3 : 0xffd5e1eb, cover);
     horizon = dayEdge;
-    water = palette.depth();
+    water = natural.depth();
     boolean autumn = now.getMonthValue() >= 9 && now.getMonthValue() <= 10;
     boolean winterCap = ice || snowing || now.getMonthValue() == 12;
     boolean frostTrees = ice || snowing;
-    String hillsKey =
-        theme + ":" + dayEdge + ":" + water + ":" + winterCap + ":" + frostTrees + ":" + autumn;
+    String hillsKey = dayEdge + ":" + water + ":" + winterCap + ":" + frostTrees + ":" + autumn;
     Bitmap cachedHills = HILLS_CACHE.get(hillsKey);
     if (cachedHills == null) {
-      cachedHills = buildHills(palette, dayEdge, water, winterCap, frostTrees, autumn);
+      cachedHills = buildHills(natural, dayEdge, water, winterCap, frostTrees, autumn);
       HILLS_CACHE.put(hillsKey, cachedHills);
     }
     hills = cachedHills;

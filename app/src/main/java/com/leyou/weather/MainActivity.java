@@ -1132,11 +1132,15 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
         itemWrap.addView(drawer, M, 0);
 
         int dayCode = (int) f.day("weather_code", i);
+        int baseGlass = scene.darkGlass() && scene.theme != 2 ? scene.palette.nightSky() : scene.palette.glass();
+        int topTint = (Scene.blend(baseGlass, scene.palette.haze(), .22f) & 0x00ffffff) | 0x42000000;
+        int botTint = (baseGlass & 0x00ffffff) | 0x26000000;
+        int rimTint = (Scene.blend(scene.palette.haze(), WHITE, .55f) & 0x00ffffff) | 0x48000000;
         GradientDrawable expandedBg =
             new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR, new int[] {0x2ad6f0ff, 0x160a243d});
+                GradientDrawable.Orientation.TL_BR, new int[] {topTint, botTint});
         expandedBg.setCornerRadius(px(16));
-        expandedBg.setStroke(max(1, px(1)), 0x44dff6ff);
+        expandedBg.setStroke(max(1, px(1)), rimTint);
 
         Controls.pressSpring(l);
         l.setOnClickListener(
@@ -2158,7 +2162,7 @@ public class MainActivity extends Activity implements LocationListener, SensorEv
     logo.setImageResource(R.drawable.crystal);
     body.addView(logo, M, px(88));
     text(body, "乐游天气", 28, WHITE).setGravity(Gravity.CENTER);
-    text(body, "Leyo Weather   ·   v2.1.3", 15, WHITE).setGravity(Gravity.CENTER);
+    text(body, "Leyo Weather   ·   v2.1.4", 15, WHITE).setGravity(Gravity.CENTER);
     gap(body, 24);
     Glass g = panel("开发者");
     text(g, "By:Dons", 22, WHITE);
